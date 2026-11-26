@@ -289,5 +289,30 @@ spec:
 {% endfor %}
   swift:
     enabled: false
+{% set tel = e.rhoso.telemetry | default({}) %}
+{% if tel.enabled | default(false) | bool %}
+  # Opt-in (envs/<env>.yaml rhoso.telemetry): ceilometer + metric storage (a COO MonitoringStack). The services'
+  # notificationsBus stays unset on purpose: no restart of nova/cinder/glance/neutron, polled metrics only.
+  telemetry:
+    enabled: true
+    template:
+      metricStorage:
+        enabled: true
+        dashboardsEnabled: {{ tel.dashboards | default(true) | bool | to_json }}
+        dataplaneNetwork: ctlplane
+        monitoringStack:
+          alertingEnabled: false
+          scrapeInterval: {{ tel.scrape_interval | default('30s') }}
+          storage:
+            strategy: persistent
+            retention: {{ tel.retention | default('21d') }}
+            persistent:
+              pvcStorageClass: {{ tel.storage_class | default(cp.storage_class) }}
+              pvcStorageRequest: {{ tel.storage_request | default('20G') }}
+      ceilometer:
+        enabled: true
+        secret: osp-secret
+{% else %}
   telemetry:
     enabled: false
+{% endif %}
