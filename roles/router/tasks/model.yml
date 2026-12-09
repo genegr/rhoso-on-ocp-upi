@@ -10,6 +10,19 @@
     rt_gateway: "{{ e.jumpbox.gateway }}"
     rt_dns: "{{ e.jumpbox.dns_servers }}"
     rt_pub: "{{ lookup('ansible.builtin.file', ssh_key ~ '.pub') }}"
+    # Tenant networks behind a Neutron router (SNAT off) whose external address is `via`: [{cidr, via}]
+    rt_routed: "{{ e.router.routed_networks | default([], true) }}"
+
+- name: Routed networks are well formed
+  ansible.builtin.assert:
+    that:
+      - rt_routed | map(attribute='cidr') | select('match', '^[0-9.]+/[0-9]+$') | list | length == rt_routed | length
+      - rt_routed | map(attribute='via') | select('match', '^[0-9.]+$') | list | length == rt_routed | length
+      - rt_routed | map(attribute='cidr') | list | unique | length == rt_routed | length
+      - rt_routed | length <= 9
+      - rt_routed | map(attribute='cidr') | select('equalto', rt_ext_cidr) | list | length == 0
+    fail_msg: "router.routed_networks: [{cidr: 192.0.2.0/24, via: <the Neutron router's address on networks.external>}], at most 9, distinct, not networks.external"
+    quiet: true
 
 - name: Router config is complete
   ansible.builtin.assert:
@@ -106,5 +119,48 @@
       {%-   set _ = L.append(i ~ "rule " ~ r ~ " destination port '22'") -%}
       {%-   set _ = L.append(i ~ "rule " ~ r ~ " protocol 'tcp'") -%}
       {%-   set _ = L.append(i ~ "rule " ~ r ~ " source address '" ~ s ~ "'") -%}
+      {%- endfor -%}
+      {#- Routed tenant networks (router.routed_networks): a static route to each through the Neutron router's address on
+          the external network, and the same NAT and forwarding the floating-IP network has. Their rule numbers are
+          1000 + 100 x index (+0 VMs out, +0.. masquerade_to, +20.. no NAT toward allowed_sources, +90 masquerade the
+          rest), so no line of the floating-IP network above changes. -#}
+      {%- for n in rt_routed -%}
+      {%-   set b = 1000 + 100 * loop.index0 -%}
+      {%-   set c = n.cidr -%}
+      {%-   set _ = L.append("set protocols static route " ~ c ~ " next-hop " ~ n.via) -%}
+      {%-   for d in rt.masquerade_to | default(e.rhoso.controlplane.instance_dns_servers | default([])) -%}
+      {%-     set r = b + loop.index0 -%}
+      {%-     set _ = L.append("set nat source rule " ~ r ~ " description 'routed " ~ c ~ " to " ~ d ~ " (no route back): masquerade'") -%}
+      {%-     set _ = L.append("set nat source rule " ~ r ~ " destination address '" ~ d ~ "'") -%}
+      {%-     set _ = L.append("set nat source rule " ~ r ~ " outbound-interface name 'eth0'") -%}
+      {%-     set _ = L.append("set nat source rule " ~ r ~ " source address '" ~ c ~ "'") -%}
+      {%-     set _ = L.append("set nat source rule " ~ r ~ " translation address 'masquerade'") -%}
+      {%-   endfor -%}
+      {#- No NAT only toward the lab machines that have a route to the routed network (no_nat_to, default allowed_sources):
+          any other lab host would answer to its own default gateway, which does not know the network. -#}
+      {%-   for s in n.no_nat_to | default(rt.allowed_sources, true) -%}
+      {%-     set r = b + 20 + loop.index0 -%}
+      {%-     set _ = L.append("set nat source rule " ~ r ~ " description 'routed " ~ c ~ " to " ~ s ~ ": no NAT'") -%}
+      {%-     set _ = L.append("set nat source rule " ~ r ~ " destination address '" ~ s ~ "'") -%}
+      {%-     set _ = L.append("set nat source rule " ~ r ~ " exclude") -%}
+      {%-     set _ = L.append("set nat source rule " ~ r ~ " outbound-interface name 'eth0'") -%}
+      {%-     set _ = L.append("set nat source rule " ~ r ~ " source address '" ~ c ~ "'") -%}
+      {%-   endfor -%}
+      {%-   set _ = L.append("set nat source rule " ~ (b + 90) ~ " description 'routed " ~ c ~ " to everything else: masquerade'") -%}
+      {%-   set _ = L.append("set nat source rule " ~ (b + 90) ~ " outbound-interface name 'eth0'") -%}
+      {%-   set _ = L.append("set nat source rule " ~ (b + 90) ~ " source address '" ~ c ~ "'") -%}
+      {%-   set _ = L.append("set nat source rule " ~ (b + 90) ~ " translation address 'masquerade'") -%}
+      {%-   set _ = L.append(f ~ "rule " ~ b ~ " action 'accept'") -%}
+      {%-   set _ = L.append(f ~ "rule " ~ b ~ " description 'routed " ~ c ~ " out'") -%}
+      {%-   set _ = L.append(f ~ "rule " ~ b ~ " inbound-interface name 'eth1'") -%}
+      {%-   set _ = L.append(f ~ "rule " ~ b ~ " source address '" ~ c ~ "'") -%}
+      {%-   for s in rt.allowed_sources -%}
+      {%-     set r = b + 20 + loop.index0 -%}
+      {%-     set _ = L.append(f ~ "rule " ~ r ~ " action 'accept'") -%}
+      {%-     set _ = L.append(f ~ "rule " ~ r ~ " description 'lab " ~ s ~ " to routed " ~ c ~ "'") -%}
+      {%-     set _ = L.append(f ~ "rule " ~ r ~ " destination address '" ~ c ~ "'") -%}
+      {%-     set _ = L.append(f ~ "rule " ~ r ~ " inbound-interface name 'eth0'") -%}
+      {%-     set _ = L.append(f ~ "rule " ~ r ~ " source address '" ~ s ~ "'") -%}
+      {%-   endfor -%}
       {%- endfor -%}
       {{ L }}
