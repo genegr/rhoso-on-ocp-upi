@@ -1,11 +1,14 @@
 ---
 name: rhoso-jumpbox
-description: Build, rebuild or check the Ubuntu 26.04 Docker jump box this RHOSO project runs from (Canonical cloud-image OVA, cloud-init user-data rendered from jumpbox/user-data.yaml.j2, pinned Docker Engine, the HAProxy VIPs), and keep the two repositories in sync onto it with tools/sync.sh. Use whenever the user wants a new or replacement jump box, to render or base64 the user-data, deploy the OVA in vCenter, fix SSH access to the jump box, build the toolbox image, set up the vault password files, or push local edits to the jump box ("sync", "copy to the jumpbox", "run it on the jumpbox"), even if they only say "the jumpbox".
+description: The Docker jump box this RHOSO project runs from, from this repo's side - keeping both repositories in sync onto it with tools/sync.sh, running playbooks through the toolbox, SSH access, the vault password files, and which jump box envs/<env>.yaml uses (jumpbox.config). Creating, rebuilding or destroying the jump box itself belongs to the OCP repo (skill ocp-upi-jumpbox, tools/jumpbox.ps1 / tools/jumpbox.sh). Use whenever the user wants to push local edits to the jump box ("sync", "copy to the jumpbox", "run it on the jumpbox"), fix SSH access, set up the vaults, or a new or replacement jump box for RHOSO, even if they only say "the jumpbox".
 ---
 
 # Jump box and sync
 
-`jumpbox/README.md` is the runbook. It's the one manual step: nothing exists yet to automate it from.
+The jump box is created and described by the OCP repo: `../ocp-upi-baremetal-vms/jumpboxes/<name>.yaml`, skill
+`ocp-upi-jumpbox` (`tools/jumpbox.ps1` on Windows, `tools/jumpbox.sh` on Linux; they also copy the OCP repo onto it
+and build the toolbox). `envs/<env>.yaml` names it in `jumpbox.config`; `env_model` reads it from `/ocp` and adds
+this repo's `jumpbox.test_nics`.
 
 ## Layout
 - **Authoring machine** (Windows, Git Bash): two checkouts side by side, `ocp-upi-baremetal-vms` and `rhoso`. Edit
@@ -33,18 +36,13 @@ ssh <SYNC_HOST> 'cd rhoso && docker compose run --rm -T toolbox ansible-playbook
 `grep -E "fatal|PLAY RECAP" -A8` the log.
 
 ## (Re)building the jump box
-1. Fill `jumpbox:` and `docker:` in `envs/<env>.yaml`: static IP, MAC set manually on the primary vNIC before first
-   boot (netplan matches it), `extra_ips` = HAProxy VIPs, AD DNS server, public keys only, pinned Docker packages
-   (releases at least two weeks old).
-2. Render `jumpbox/user-data.yaml.j2` to `.state/jumpbox/user-data.yaml`, base64 it (PowerShell snippet in the README).
-3. Download the pinned OVA and check it against `SHA256SUMS`.
-4. vCenter *Deploy OVF Template*: routed LAN port group (same as the OCP machine network), *Encoded user-data* = the
-   base64, empty password. Before powering on: 4 vCPU, 16 GB, disk 100 GB.
-5. Check: `cloud-init status` = done, IP + both VIPs on the NIC, DNS through the AD DC,
-   `docker version && docker compose version && docker buildx version`.
-6. Sync both repos, build the toolbox in `~/ocp-upi` (`docker buildx bake -f compose.yaml --allow=network.host
-   toolbox`), recreate the vault password files and vaults (`ansible-vault encrypt`, values over stdin, never on a
-   command line).
+1. In the OCP repo: `jumpboxes/<name>.yaml` (static IP, MAC, `extra_ips` = HAProxy VIPs, the AD DC as DNS server,
+   public keys, pins), then `ocp-upi-jumpbox`. Its script leaves `~/ocp-upi` on the box with the toolbox built.
+2. Here: `jumpbox.config: <name>` in `envs/<env>.yaml`, then `bash tools/sync.sh` (this repo lands next to
+   `~/ocp-upi`).
+3. Recreate this repo's vault password file and `envs/vault.yml` (`ansible-vault encrypt`, values over stdin, never on
+   a command line).
+4. Check: `docker compose run --rm toolbox ansible-playbook playbooks/discover.yml -e env=<env> --tags jumpbox`.
 
 ## Access
 - Workstation key: append the `.pub` to `~ocpadmin/.ssh/authorized_keys` (one-time password login if needed).

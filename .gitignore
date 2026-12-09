@@ -1,4 +1,4 @@
-# Runtime state: SSH keys, rendered jump box user-data, discovery and netcheck reports, logs
+# Runtime state: SSH keys, discovery and netcheck reports, logs
 .state/
 
 # Environment configs and secrets stay local / on the jump box

@@ -27,7 +27,7 @@ that asked for the deployment is not that yes.
 
 | # | Step | How (skill → playbook) | Time | Gate |
 |---|------|------------------------|------|------|
-| 1 | Jump box | `rhoso-jumpbox` (OVA + cloud-init, toolbox build, `tools/sync.sh` for both repos) | 30 min | vCenter |
+| 1 | Jump box | OCP repo skill `ocp-upi-jumpbox` (`tools/jumpbox.{ps1,sh}`: VM, cloud-init, toolbox build); then `rhoso-jumpbox` (sync of both repos) | 30 min | vCenter |
 | 2 | Discovery, host audit | `rhoso-discover` (read-only) | 5 min | — |
 | 3 | Network validation | `rhoso-netcheck`: `netcheck_vsphere.yml`, then `netcheck.yml`. **Nothing is deployed until it passes** | 10 min | port groups |
 | 4 | OpenShift cluster | `../ocp-upi-baremetal-vms/.claude/skills/ocp-upi-full/SKILL.md` (deploy, AD DNS, storage, operators, users) | 1.5–2 h | AD DNS, FlashArray |

@@ -87,7 +87,6 @@ Prompts are often dictated (`/voice`): short, with no flags or file names, and w
 ## Layout
 ```
 compose.yaml, ansible.cfg, inventory/   toolbox service (image from ../ocp-upi), localhost inventory
-jumpbox/                                cloud-init user-data template + runbook for the jump box VM
 envs/                                   <env>.yaml, vault.yml (gitignored), examples
 docs/                                   network-requirements.md (doc-sourced checklist), design.md
 playbooks/, roles/                      discover, netcheck, edpm_*, then the RHOSO phases (rhoso.yml: tags
@@ -99,5 +98,5 @@ plugins/modules/                        vmware_dvpg_security
                                         discover, netcheck, edpm-prep, deploy, dataplane, router, verify, tenant,
                                         tempest, status, teardown
                                         (OCP skills load with: claude --add-dir ../ocp-upi-baremetal-vms)
-.state/                                 ssh keys, rendered user-data, reports, logs
+.state/                                 ssh keys, reports, logs
 ```
