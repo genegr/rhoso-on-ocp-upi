@@ -6,6 +6,14 @@
 #   are; only allowed_sources may open connections to the VMs; SSH to the router only from allowed_sources.
 # Every machine in allowed_sources reaches the VMs with its own static route networks.external via router.mgmt.ip;
 # this playbook adds it on the jump box only (systemd-networkd drop-in on its netplan unit).
+# router.routed_networks [{cidr, via}]: tenant networks behind a Neutron router with SNAT off (its address on
+# networks.external is `via`). Static route on the router to each, the same NAT and forwarding as for the floating-IP
+# network, and a route on the jump box through the router. No floating IPs needed for those VMs.
+#   Optional per network: no_nat_to [prefixes] (default allowed_sources): the lab machines that have a route to the
+#   network and see the VMs' own addresses; every other lab host sees the router's address (masquerade).
+#   The router configuration is only ever added to (set lines, changed=0 on a rerun): to change `via`, or to drop a
+#   network, delete its lines on the router first (`delete protocols static route <cidr>`, NAT rules and forward rules
+#   numbered 1000 + 100 x index and up); the jump box drop-in follows the list by itself.
 # The VM is created once (cloud-init seed for the first boot); afterwards vyos_config owns the configuration and a
 # second run reports changed=0. Changes vSphere and the jump box: --check --diff first, then the user's go-ahead.
 #   ansible-playbook playbooks/router.yml -e env=<name> [--check --diff]
@@ -125,11 +133,35 @@
           Gateway={{ rt.mgmt.ip }}
       register: rt_route
 
+    # router.routed_networks: tenant networks behind a Neutron router (SNAT off). Routes of their own, in a drop-in of
+    # their own, so the one above never changes; the file goes away when the list is emptied.
+    - name: Routes to the routed networks via {{ rt.mgmt.ip }} (drop-in 91-rhoso-routed.conf)
+      ansible.builtin.copy:
+        dest: /etc/systemd/network/10-netplan-mgmt.network.d/91-rhoso-routed.conf
+        mode: "0644"
+        content: |
+          # Managed by rhoso-on-ocp-upi router.yml: tenant networks routed by the VyOS router (router.routed_networks)
+          {% for n in hostvars['localhost'].rt_routed %}
+          [Route]
+          Destination={{ n.cidr }}
+          Gateway={{ rt.mgmt.ip }}
+
+          {% endfor %}
+      register: rt_routed_route
+      when: hostvars['localhost'].rt_routed | length > 0
+
+    - name: No routed networks configured (drop-in removed if present)
+      ansible.builtin.file:
+        path: /etc/systemd/network/10-netplan-mgmt.network.d/91-rhoso-routed.conf
+        state: absent
+      register: rt_routed_gone
+      when: hostvars['localhost'].rt_routed | length == 0
+
     - name: Apply
       ansible.builtin.systemd_service:
         name: systemd-networkd
         state: restarted
-      when: rt_route is changed
+      when: rt_route is changed or rt_routed_route is changed or rt_routed_gone is changed
 
     - name: The router answers on the external side through the route
       ansible.builtin.command: ping -c 2 -W 2 {{ hostvars['localhost'].rt_ext_ip }}

@@ -22,6 +22,18 @@ ansible-playbook playbooks/router.yml -e env=<name>
 - Every machine in `router.allowed_sources` that needs to reach the instances must have its own static route for
   `networks.external` via `router.mgmt.ip`. This playbook adds that route on the jump box only. Each other lab
   machine's owner adds it there.
+- **Routed tenant networks** (`router.routed_networks: [{cidr, via, no_nat_to}]`): a tenant network behind its own Neutron
+  router with **SNAT off**, whose gateway address on `networks.external` is `via`. No floating IPs: the VMs are reached
+  by their own addresses.
+  - The playbook adds, per network index n (b = 1000 + 100 n): the static route `cidr` to `via`; NAT rules b+0..
+    (masquerade toward `masquerade_to`), b+20.. (no NAT toward `no_nat_to`, default `allowed_sources`: only machines
+    that have a route to the network), b+90 (masquerade for the rest); forward rules b (the network out) and b+20..
+    (the lab to the network); on the jump box the drop-in `91-rhoso-routed.conf` (networkd restart when it changes).
+    The floating-IP rules (10, 20, 30+, 90+, 100+, 200) are not touched.
+  - The configuration is only ever added to: to change `via` or drop a network, delete its lines on the router first
+    (`delete protocols static route <cidr>`, the NAT and forward rules from b up).
+  - The Neutron side (project, network, router at `via`, SNAT off) is not made here: the rhoso-fa-perf repo's
+    `vm_network.yml` does it for the PoC. Either order works; both are needed.
 - Floating IP unreachable:
   1. Check the route on the client.
   2. Check `show nat source rules` and `show firewall` on the router (through `vyos.vyos.vyos_command`).

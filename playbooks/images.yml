@@ -21,6 +21,13 @@
   module_defaults:
     kubernetes.core.k8s_exec: {namespace: openstack, pod: openstackclient}
   tasks:
+    # The upload runs through k8s_exec, which ignores --check: a "check" would create the images for real.
+    - name: --check is not supported
+      ansible.builtin.assert:
+        that: not ansible_check_mode
+        fail_msg: "images.yml uploads with k8s_exec, which ignores --check; run it without"
+        quiet: true
+
     - name: Images are configured (name, url, checksum sha256:...)
       ansible.builtin.assert:
         that:

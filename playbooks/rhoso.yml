@@ -5,7 +5,9 @@
 #   flasharray  dedicated array user for Cinder (shared array: --check first, user's go-ahead)
 #   controlplane osp-secret, Pure back end secret, OpenStackVersion (Pure image), OpenStackControlPlane
 #   dataplane   secrets, Pure multipath/udev + Nova multipath services, node set, deployment
-#               (rewrites the hosts' networking: -e dataplane_limit=<host> first, with the user's go-ahead)
+#               (rewrites the hosts' networking: -e dataplane_limit=<host> first, with the user's go-ahead).
+#               Telemetry on the computes (after the control plane's): -e dataplane_services=telemetry
+#               -e dataplane_run=telemetry runs only that service (deployment edpm-all-telemetry).
 #   ansible-playbook playbooks/rhoso.yml -e env=<name> [--tags <phase>] [--check --diff]
 # The kubeconfig comes read-only from the OCP repo (mounted at /ocp by compose.yaml).
 - name: Environment

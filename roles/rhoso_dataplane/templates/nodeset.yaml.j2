@@ -31,6 +31,10 @@ spec:
     - neutron-metadata
     - libvirt
     - {{ ns.nova }}
+{% if (e.rhoso.telemetry | default({})).enabled | default(false) | bool %}
+    # node_exporter + ceilometer-compute (rhoso.telemetry.enabled; needs the control plane's telemetry first).
+    - telemetry
+{% endif %}
   nodeTemplate:
     ansibleSSHPrivateKeySecret: dataplane-ansible-ssh-private-key-secret
     managementNetwork: ctlplane
