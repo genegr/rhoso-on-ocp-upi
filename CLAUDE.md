@@ -1,12 +1,12 @@
 # CLAUDE.md
 
 RHOSO 18 (Red Hat OpenStack Services on OpenShift) on an OpenShift cluster built by the sibling repo
-`ocp-upi-baremetal-vms` (compact 3-node UPI on vSphere), with pre-provisioned RHEL 9 bare-metal data-plane (EDPM)
+`ocp-upi-baremetal` (compact 3-node UPI on vSphere), with pre-provisioned RHEL 9 bare-metal data-plane (EDPM)
 nodes. Ansible drives every step from that repo's pinned toolbox container on the Docker jump box.
 **Follow the RHOSO 18.0 and matching OCP documentation**; every requirement we rely on is listed with its source in
 `docs/network-requirements.md`.
 
-## Hard rules (same as ocp-upi-baremetal-vms)
+## Hard rules (same as ocp-upi-baremetal)
 - Everything runs in the toolbox (`docker compose run --rm toolbox …`) on the jump box. The workstation only edits
   and syncs (`tools/sync.sh`). New tools = pinned entries in the OCP repo's `docker/`.
 - No shell scripts; Ansible modules only. Sanctioned `command` uses, guarded with `changed_when: false` or `creates:`:
@@ -62,7 +62,7 @@ nodes. Ansible drives every step from that repo's pinned toolbox container on th
 Prompts are often dictated (`/voice`): short, with no flags or file names, and with words misheard.
 - **Map the words**:
   - "rose so", "row so", "R H O S O", "Red Hat OpenStack", "OpenStack", "the cloud" → this repo.
-  - "O C P", "open shift", "the cluster" → `../ocp-upi-baremetal-vms` (its own CLAUDE.md and skills; read them from
+  - "O C P", "open shift", "the cluster" → `../ocp-upi-baremetal` (its own CLAUDE.md and skills; read them from
     there when they aren't loaded).
   - "E D P M", "the computes", "compute nodes", "bare-metal hosts" → the data plane.
   - "temp est" → Tempest.
@@ -97,6 +97,6 @@ plugins/modules/                        vmware_dvpg_security
 .claude/skills/                         rhoso-* skills: lab (end-to-end runbook, the entry point), jumpbox,
                                         discover, netcheck, edpm-prep, deploy, dataplane, router, verify, tenant,
                                         tempest, status, teardown
-                                        (OCP skills load with: claude --add-dir ../ocp-upi-baremetal-vms)
+                                        (OCP skills load with: claude --add-dir ../ocp-upi-baremetal)
 .state/                                 ssh keys, reports, logs
 ```
