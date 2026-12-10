@@ -1,7 +1,7 @@
 # rhoso-on-ocp-upi
 
 Red Hat OpenStack Services on OpenShift 18.0 on top of a compact OpenShift cluster built with
-[ocp-upi-baremetal-vms](../ocp-upi-baremetal-vms), with pre-provisioned RHEL 9 bare-metal compute nodes.
+[ocp-upi-baremetal](../ocp-upi-baremetal), with pre-provisioned RHEL 9 bare-metal compute nodes.
 
 ## Flow
 1. **Jump box**: Ubuntu VM with Docker, created by the OCP repo (`tools/jumpbox.ps1` / `tools/jumpbox.sh`, its `jumpboxes/<name>.yaml`); `envs/<env>.yaml` names it in `jumpbox.config`.

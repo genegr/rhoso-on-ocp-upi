@@ -5,13 +5,13 @@ description: The Docker jump box this RHOSO project runs from, from this repo's 
 
 # Jump box and sync
 
-The jump box is created and described by the OCP repo: `../ocp-upi-baremetal-vms/jumpboxes/<name>.yaml`, skill
+The jump box is created and described by the OCP repo: `../ocp-upi-baremetal/jumpboxes/<name>.yaml`, skill
 `ocp-upi-jumpbox` (`tools/jumpbox.ps1` on Windows, `tools/jumpbox.sh` on Linux; they also copy the OCP repo onto it
 and build the toolbox). `envs/<env>.yaml` names it in `jumpbox.config`; `env_model` reads it from `/ocp` and adds
 this repo's `jumpbox.test_nics`.
 
 ## Layout
-- **Authoring machine** (Windows, Git Bash): two checkouts side by side, `ocp-upi-baremetal-vms` and `rhoso`. Edit
+- **Authoring machine** (Windows, Git Bash): two checkouts side by side, `ocp-upi-baremetal` and `rhoso`. Edit
   there only. Each has a gitignored `.sync.env` (`SYNC_HOST`, `SYNC_DIR`, optional `SYNC_SSH_OPTS`).
 - **Jump box**: `~/ocp-upi` and `~/rhoso` side by side. rhoso's `compose.yaml` mounts `../ocp-upi` read-only at
   `/ocp` (generic roles, modules, the cluster's kubeconfig and `oc` binary).
@@ -21,7 +21,7 @@ this repo's `jumpbox.test_nics`.
 ## Sync
 ```bash
 bash tools/sync.sh                                  # in rhoso
-bash ../ocp-upi-baremetal-vms/tools/sync.sh         # the OCP repo
+bash ../ocp-upi-baremetal/tools/sync.sh         # the OCP repo
 ```
 tar never deletes: after removing or renaming a file locally, `rm` it on the jump box too. Sync before every run that
 uses changed files. Before a sync after a long break, diff the jump box copy against the local tree

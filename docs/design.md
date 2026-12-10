@@ -29,7 +29,7 @@ addresses.
 | Layer | What | Owner |
 |---|---|---|
 | Jump box | Ubuntu VM with Docker. It runs the pinned toolbox, HAProxy for the cluster VIPs and the netcheck probe | OCP repo: `jumpboxes/<name>.yaml`, `tools/jumpbox.{ps1,sh}`, `infra.yml` |
-| OpenShift | Compact 3-node UPI cluster on vSphere VMs (OCP 4.20), DNS zone in Active Directory, PX-CSI on the FlashArray | `../ocp-upi-baremetal-vms` |
+| OpenShift | Compact 3-node UPI cluster on vSphere VMs (OCP 4.20), DNS zone in Active Directory, PX-CSI on the FlashArray | `../ocp-upi-baremetal` |
 | Control plane | `OpenStackControlPlane` in namespace `openstack` on the masters | `rhoso.yml --tags operators,networks,flasharray,controlplane` |
 | Data plane | Pre-provisioned RHEL 9.6 (EUS) bare-metal computes, one node set per CPU group | `edpm_prep.yml`, `rhoso.yml --tags dataplane` |
 | Storage | Cinder Pure iSCSI driver on the same FlashArray; Glance stores images in Cinder | `rhoso_flasharray`, `rhoso_controlplane` |

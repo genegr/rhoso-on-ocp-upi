@@ -1,18 +1,18 @@
 ---
 name: rhoso-lab
-description: End-to-end runbook for the whole lab - the OpenShift cluster (sibling repo ocp-upi-baremetal-vms), then RHOSO 18.0 on it, the bare-metal computes, verification, users and Tempest - in order, with every gate, timing and the skill that owns each step. The entry point for short or spoken (dictated) requests. Use whenever the user wants to deploy, rebuild, redeploy, resume or continue the lab, OpenShift plus OpenStack, "everything", "the whole thing", "from scratch", asks where the deployment stands or what comes next, or names a step without its playbook.
+description: End-to-end runbook for the whole lab - the OpenShift cluster (sibling repo ocp-upi-baremetal), then RHOSO 18.0 on it, the bare-metal computes, verification, users and Tempest - in order, with every gate, timing and the skill that owns each step. The entry point for short or spoken (dictated) requests. Use whenever the user wants to deploy, rebuild, redeploy, resume or continue the lab, OpenShift plus OpenStack, "everything", "the whole thing", "from scratch", asks where the deployment stands or what comes next, or names a step without its playbook.
 when_to_use: Spoken prompts such as "deploy the lab", "deploy OCP and RHOSO", "deploy OpenStack", "rebuild everything", "continue the deployment", "where are we", "what's next". Dictation may write RHOSO as "rose so", "row so", "R H O S O", "Red Hat OpenStack"; OCP as "O C P" or "OpenShift"; Tempest as "temp est"; EDPM as "E D P M" or "the computes".
 ---
 
 # The whole lab, start to finish
 
-Read both `CLAUDE.md` files first (this repo's and `../ocp-upi-baremetal-vms/CLAUDE.md`). Their hard rules apply to
+Read both `CLAUDE.md` files first (this repo's and `../ocp-upi-baremetal/CLAUDE.md`). Their hard rules apply to
 every step. Each step below names the skill that owns it. When that skill isn't loaded (the sibling repo's skills load
 only with `claude --add-dir`), read its `SKILL.md` from the path given and follow it the same way.
 
 ## 1. Pin down the target before anything runs
 - **Env**: the only `envs/*.yaml` other than `env.example.yaml`. **Cluster**: its `ocp_cluster:`, which must exist as
-  `../ocp-upi-baremetal-vms/clusters/<cluster>.yaml`. If there are several envs or clusters, ask which one; never guess.
+  `../ocp-upi-baremetal/clusters/<cluster>.yaml`. If there are several envs or clusters, ask which one; never guess.
 - Say the target back in the first line of the reply, e.g. "Env X, OCP cluster Y: starting at step 4 (OCP storage)".
 - **Where are we**: find the first unfinished step with read-only checks, never by rerunning phases blind.
   - Does the jump box answer (`ssh <SYNC_HOST> true`)?
@@ -30,7 +30,7 @@ that asked for the deployment is not that yes.
 | 1 | Jump box | OCP repo skill `ocp-upi-jumpbox` (`tools/jumpbox.{ps1,sh}`: VM, cloud-init, toolbox build); then `rhoso-jumpbox` (sync of both repos) | 30 min | vCenter |
 | 2 | Discovery, host audit | `rhoso-discover` (read-only) | 5 min | — |
 | 3 | Network validation | `rhoso-netcheck`: `netcheck_vsphere.yml`, then `netcheck.yml`. **Nothing is deployed until it passes** | 10 min | port groups |
-| 4 | OpenShift cluster | `../ocp-upi-baremetal-vms/.claude/skills/ocp-upi-full/SKILL.md` (deploy, AD DNS, storage, operators, users) | 1.5–2 h | AD DNS, FlashArray |
+| 4 | OpenShift cluster | `../ocp-upi-baremetal/.claude/skills/ocp-upi-full/SKILL.md` (deploy, AD DNS, storage, operators, users) | 1.5–2 h | AD DNS, FlashArray |
 | 5 | EDPM host prep | `rhoso-edpm-prep`: `edpm_ssh_key.yml`, `edpm_ctlplane.yml`, `edpm_prep.yml` (distro-sync + reboot) | 30 min | host networking |
 | 6 | RHOSO operators, networks | `rhoso-deploy`: `rhoso.yml --tags operators`, then `--tags networks` | 15 min | — |
 | 7 | Cinder array user | `rhoso-deploy`: `rhoso.yml --tags flasharray` | 1 min | FlashArray |

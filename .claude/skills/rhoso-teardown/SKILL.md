@@ -24,6 +24,6 @@ when_to_use: Spoken prompts such as "tear down OpenStack", "wipe RHOSO", "start 
    - `rhoso.yml --tags dataplane -e dataplane_run=<new suffix>` (the computes are deployed and registered again);
    - then `verify.yml`, `images.yml` and `tenant.yml` (new passwords aren't generated: the files in `.state` stay).
 
-The OpenShift cluster: `../ocp-upi-baremetal-vms` skill `ocp-upi-teardown` (`destroy.yml`), with its own consent.
+The OpenShift cluster: `../ocp-upi-baremetal` skill `ocp-upi-teardown` (`destroy.yml`), with its own consent.
 Tearing down the cluster also takes RHOSO with it. Its storage realm or pod (`storage.yml --tags teardown`) needs a
 separate yes.
