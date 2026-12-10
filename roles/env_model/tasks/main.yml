@@ -25,6 +25,25 @@
     fail_msg: "{{ env_file }} defines env '{{ e.env }}', not '{{ env }}'"
     quiet: true
 
+# The jump box itself is described in the OCP repo (jumpboxes/<name>.yaml, created by its tools/jumpbox.{ps1,sh}),
+# mounted at /ocp. envs/<env>.yaml names it (jumpbox.config) and adds only what this project needs (test_nics).
+# Without jumpbox.config the env file's own jumpbox block is used as is (env files from before the move).
+- name: Read the jump box config from the OCP repo
+  ansible.builtin.include_vars:
+    file: "/ocp/jumpboxes/{{ e.jumpbox.config }}.yaml"
+    name: ocp_jumpbox
+  when: e.jumpbox.config is defined
+
+# set_fact outranks include_vars, so this replaces `e` for the rest of the run.
+- name: Merge it under e.jumpbox
+  ansible.builtin.set_fact:
+    e: >-
+      {{ e | combine({'jumpbox':
+           {'user': 'ocpadmin', 'extra_ips': []} | combine(ocp_jumpbox)
+           | combine({'vm': {'name': ocp_jumpbox.name} | combine(ocp_jumpbox.vm | default({}))})
+           | combine(e.jumpbox | dict2items | rejectattr('key', 'eq', 'config') | items2dict)}) }}
+  when: e.jumpbox.config is defined
+
 - name: State directories
   ansible.builtin.file:
     path: "{{ item }}"
