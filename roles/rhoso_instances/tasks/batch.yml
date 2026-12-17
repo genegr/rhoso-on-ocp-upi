@@ -1,0 +1,29 @@
+---
+# One call for a batch of instances (ri_ids), then wait until each reaches ri_target (or ERROR).
+- name: "{{ ri_cmd }} ({{ ri_ids | length }})"
+  kubernetes.core.k8s_exec:
+    command: "{{ ri_cmd }} {{ ri_ids | join(' ') }}"
+  register: ri_call
+  changed_when: true
+  failed_when: ri_call.rc | default(1) != 0
+
+- name: Wait for {{ ri_target }}
+  kubernetes.core.k8s_exec:
+    command: openstack server list --all-projects -f json -c ID -c Status
+  register: ri_poll
+  until: >-
+    ri_poll.rc | default(1) == 0
+    and (ri_poll.stdout | from_json | selectattr('ID', 'in', ri_ids) | map(attribute='Status')
+         | reject('in', [ri_target, 'ERROR']) | list | length) == 0
+  retries: "{{ instances_wait_retries }}"
+  delay: 10
+  changed_when: false
+
+- name: None of them in ERROR
+  ansible.builtin.assert:
+    that: ri_failed | length == 0
+    fail_msg: "ERROR after '{{ ri_cmd }}': {{ ri_failed | join(', ') }} (openstack server show <id> for the fault)"
+    quiet: true
+  vars:
+    ri_failed: "{{ ri_poll.stdout | from_json | selectattr('ID', 'in', ri_ids) | selectattr('Status', 'equalto', 'ERROR')
+                   | map(attribute='ID') | list }}"

@@ -45,6 +45,37 @@
           {%- endfor -%}
           {{ out }}
 
+    # A planned address is proven free only by a sender on its subnet: from anywhere else the ping leaves through the
+    # default gateway and proves nothing (found 2026-12-17: the storage subnets had only ever been checked that way).
+    # own: from the jump box's test addresses (probe: false), once they are up, with the array portals in those
+    # subnets as a positive control; probe: from the probe's macvlan legs; routed: from the jump box as it is.
+    - name: Where each planned address is checked from
+      ansible.builtin.set_fact:
+        nc_free_split: >-
+          {%- set out = {'own': [], 'probe': [], 'routed': []} -%}
+          {%- for ip in nc_free_ips -%}
+          {%-   set ns = namespace(k='routed') -%}
+          {%-   for n in nc_probe_nets if e.networks[n].cidr | ansible.utils.network_in_usable(ip) -%}{%- set ns.k = 'probe' -%}{%- endfor -%}
+          {%-   for n in nc_own_nets if e.networks[n].cidr | ansible.utils.network_in_usable(ip) -%}{%- set ns.k = 'own' -%}{%- endfor -%}
+          {%-   set _ = out[ns.k].append(ip) -%}
+          {%- endfor -%}
+          {{ out }}
+        nc_free_controls: >-
+          {%- set out = [] -%}
+          {%- set portals = e.flasharray.iscsi_portals.values() | flatten
+                            + (e.flasharray.nvme_portals | default({}, true)).values() | map('dict2items') | flatten
+                              | map(attribute='value') | map('regex_replace', '/.*$', '') | list -%}
+          {%- for p in portals -%}
+          {%-   for n in nc_own_nets if e.networks[n].cidr | ansible.utils.network_in_usable(p) -%}{%- set _ = out.append(p) -%}{%- endfor -%}
+          {%- endfor -%}
+          {{ out | unique }}
+
+    - name: The planned ranges hold none of the probe's or the jump box's own test addresses
+      ansible.builtin.assert:
+        that: nc_free_ips | intersect(e.netcheck.probe_ips.values() | list) | length == 0
+        fail_msg: "netcheck.free_ranges include test addresses: {{ nc_free_ips | intersect(e.netcheck.probe_ips.values() | list) }}"
+        quiet: true
+
 # ---------------------------------------------------------------------------------------------------------------
 - name: Jump box - free ranges and probe
   hosts: jumpbox
@@ -54,15 +85,7 @@
     e: "{{ hostvars['localhost'].e }}"
     workdir: /var/tmp/rhoso-netcheck
   tasks:
-    - name: Planned addresses are unused (checked before any test interface exists)
-      ansible.builtin.command: ping -c 1 -W 1 {{ item }}
-      loop: "{{ hostvars['localhost'].nc_free_ips }}"
-      register: nc_free
-      changed_when: false
-      failed_when: false
-      check_mode: false
-
-    - name: Test vNICs up with MTU 9000 (systemd-networkd); probe:false NICs get the test address themselves
+    - name: Test vNICs up with MTU 9000 (systemd-networkd); probe:false NICs get the test addresses themselves (one per network on the NIC)
       ansible.builtin.copy:
         dest: /etc/systemd/network/90-rhoso-test-{{ item.ifname }}.network
         mode: "0644"
@@ -76,9 +99,9 @@
           [Network]
           LinkLocalAddressing=no
           ConfigureWithoutCarrier=yes
-          {% if not item.probe | default(true) %}
-          Address={{ e.netcheck.probe_ips[item.network] }}/{{ e.networks[item.network].cidr.split('/')[1] }}
-          {% endif %}
+          {% for n in e.jumpbox.test_nics if n.ifname == item.ifname and not n.probe | default(true) %}
+          Address={{ e.netcheck.probe_ips[n.network] }}/{{ e.networks[n.network].cidr.split('/')[1] }}
+          {% endfor %}
       loop: "{{ e.jumpbox.test_nics | unique(attribute='ifname') | list }}"
       loop_control:
         label: "{{ item.ifname }} ({{ item.network }})"
@@ -89,6 +112,27 @@
         name: systemd-networkd
         state: restarted
       when: nc_netd is changed
+
+    # Before the hosts' test addresses exist (next play), so only real neighbours can answer.
+    - name: Positive control - the array portals on the jump box's own test subnets answer
+      ansible.builtin.command: ping -c 1 -W 1 {{ item }}
+      loop: "{{ hostvars['localhost'].nc_free_controls }}"
+      register: nc_free_control
+      until: nc_free_control.rc == 0
+      retries: 5
+      delay: 2
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Planned addresses are unused (own test subnets once their addresses are up; routed ones always)
+      ansible.builtin.command: ping -c 1 -W 1 {{ item }}
+      loop: "{{ hostvars['localhost'].nc_free_split.routed
+                + ([] if ansible_check_mode else hostvars['localhost'].nc_free_split.own) }}"
+      register: nc_free
+      changed_when: false
+      failed_when: false
+      check_mode: false
 
     - name: Probe directory
       ansible.builtin.file:
@@ -107,6 +151,17 @@
         project_src: "{{ workdir }}"
         state: present
         wait: true
+      when: not ansible_check_mode
+
+    - name: Planned addresses on the probe's subnets are unused (from its macvlan legs)
+      community.docker.docker_compose_v2_exec:
+        project_src: "{{ workdir }}"
+        service: probe
+        command: ping -c 1 -W 1 {{ item }}
+      loop: "{{ hostvars['localhost'].nc_free_split.probe }}"
+      register: nc_free_probe
+      changed_when: false
+      failed_when: false
       when: not ansible_check_mode
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -128,6 +183,14 @@
           {%- endfor -%}
           {%- for ip in edpm.iscsi_ips | default([]) -%}
           {%-   set _ = t.update({['storage', 'storage_b'][loop.index0]: ip}) -%}
+          {%- endfor -%}
+          {#- NVMe/TCP subnets (rhoso.networks san: nvme-tcp): tested where the host already has its address (the data
+              plane puts it on the storage NIC next to the iSCSI one); netcheck adds none there. -#}
+          {%- for net in e.rhoso.networks | selectattr('san', 'defined') | selectattr('san', 'equalto', 'nvme-tcp') -%}
+          {%-   set ip = net.cidr.split('/')[0].rsplit('.', 1)[0] ~ '.' ~ edpm.ip.split('.')[-1] -%}
+          {%-   if ip in ansible_facts.all_ipv4_addresses | default([]) -%}
+          {%-     set _ = t.update({['storage_nvme', 'storage_nvme_b'][net.edpm_nic]: ip}) -%}
+          {%-   endif -%}
           {%- endfor -%}
           {{ t }}
         nc_iscsi_missing: >-
@@ -208,6 +271,34 @@
       failed_when: false
       when: not ansible_check_mode
 
+    # The interfaces with the nvme-tcp service (flasharray.nvme_portals, on the NVMe subnets): Cinder (and PX-CSI)
+    # on NVMe/TCP. Each fabric from the host's own NVMe address on it; TCP 4420 and a DF ping at the largest MTU.
+    - name: Array NVMe/TCP portals reachable from this host
+      ansible.builtin.set_fact:
+        nc_nvme_portals: >-
+          {%- set p = e.flasharray.nvme_portals | default({}, true) -%}
+          {{ (((p.storage | default({})).values() | list if 'storage_nvme' in nc_targets else [])
+             + ((p.storage_b | default({})).values() | list if 'storage_nvme_b' in nc_targets else []))
+             | map('regex_replace', '/.*$', '') | list }}
+
+    - name: Array NVMe/TCP portals (TCP 4420)
+      ansible.builtin.wait_for:
+        host: "{{ item }}"
+        port: 4420
+        timeout: 3
+      loop: "{{ nc_nvme_portals }}"
+      register: nc_nvme
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Array NVMe/TCP portals, DF ping at the largest MTU
+      ansible.builtin.command: ping -c 2 -W 1 -M do -s {{ (e.netcheck.mtus | max) - 28 }} {{ item }}
+      loop: "{{ nc_nvme_portals }}"
+      register: nc_nvme_ping
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
     - name: Registries and content (HTTPS)
       ansible.builtin.uri:
         url: "{{ item }}"
@@ -239,6 +330,12 @@
           iscsi: "{{ nc_iscsi.results | default([]) | rejectattr('skipped', 'defined')
                      | map(attribute='item') | zip(nc_iscsi.results | default([]) | rejectattr('skipped', 'defined')
                      | map(attribute='msg', default='ok')) | list }}"
+          nvme: "{{ nc_nvme.results | default([]) | rejectattr('skipped', 'defined')
+                    | map(attribute='item') | zip(nc_nvme.results | default([]) | rejectattr('skipped', 'defined')
+                    | map(attribute='msg', default='ok')) | list }}"
+          nvme_ping: "{{ nc_nvme_ping.results | default([]) | rejectattr('skipped', 'defined')
+                         | map(attribute='item') | zip(nc_nvme_ping.results | default([]) | rejectattr('skipped', 'defined')
+                         | map(attribute='rc')) | list }}"
           urls: "{{ nc_urls.results | map(attribute='item') | zip(nc_urls.results | map(attribute='status', default=-1)) | list }}"
           chronyd: "{{ (ansible_facts.services['chronyd.service'] | default({})).state | default('absent') }}"
           peers: "{{ nc_peer_ping.results | default([]) | rejectattr('skipped', 'defined')
@@ -292,6 +389,17 @@
       register: nc_jb_iscsi
       failed_when: false
       when: not ansible_check_mode
+
+    - name: Jump box -> array NVMe/TCP portals (TCP 4420)
+      ansible.builtin.wait_for:
+        host: "{{ item }}"
+        port: 4420
+        timeout: 3
+      loop: "{{ (e.flasharray.nvme_portals | default({}, true)).values() | map('dict2items') | flatten | map(attribute='value')
+                | map('regex_replace', '/.*$', '') | list }}"
+      register: nc_jb_nvme
+      failed_when: false
+      when: not ansible_check_mode and 'storage_nvme' in hostvars['localhost'].nc_own_nets
 
     - name: SSH to every host's ctlplane address
       ansible.builtin.wait_for:
@@ -351,11 +459,51 @@
           ansible.builtin.file:
             path: "{{ workdir }}"
             state: absent
+        # Deleting the .network file leaves its addresses on the link (networkd stops managing it): they stayed while
+        # the vNICs did (found 2026-12-17). An emptied file makes networkd drop them at restart; then it goes too.
+        - name: Test NICs' addresses
+          ansible.builtin.setup:
+            gather_subset: [network]
+        - name: Test NICs that still hold an address
+          ansible.builtin.set_fact:
+            nc_jb_dirty: >-
+              {%- set out = [] -%}
+              {%- for i in e.jumpbox.test_nics | map(attribute='ifname') | unique
+                    if i in ansible_facts.interfaces | default([]) and ansible_facts[i].ipv4 is defined -%}
+              {%-   set _ = out.append(i) -%}
+              {%- endfor -%}
+              {{ out }}
+        - name: networkd test files emptied (no addresses)
+          ansible.builtin.copy:
+            dest: /etc/systemd/network/90-rhoso-test-{{ item }}.network
+            mode: "0644"
+            content: |
+              # Managed by rhoso-on-ocp-upi netcheck.yml - cleanup, removed right after
+              [Match]
+              Name={{ item }}
+              [Link]
+              RequiredForOnline=no
+              [Network]
+              LinkLocalAddressing=no
+              ConfigureWithoutCarrier=yes
+          loop: "{{ nc_jb_dirty }}"
+          register: nc_jb_empty
+        - name: networkd drops the test addresses
+          ansible.builtin.systemd_service:
+            name: systemd-networkd
+            state: restarted
+          when: nc_jb_empty is changed
         - name: networkd test files (the vNICs themselves go with netcheck_vsphere.yml --tags cleanup)
           ansible.builtin.file:
             path: /etc/systemd/network/90-rhoso-test-{{ item }}.network
             state: absent
-          loop: "{{ e.jumpbox.test_nics | map(attribute='ifname') | unique | list }}"
+          loop: "{{ e.jumpbox.test_nics | map(attribute='ifname') | unique | list + nc_jb_dirty }}"
+          register: nc_jb_rm
+        - name: networkd without the test files
+          ansible.builtin.systemd_service:
+            name: systemd-networkd
+            state: restarted
+          when: nc_jb_rm is changed
 
 # ---------------------------------------------------------------------------------------------------------------
 - name: Report

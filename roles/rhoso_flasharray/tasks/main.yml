@@ -88,3 +88,8 @@
     - name: Summary
       ansible.builtin.debug:
         msg: "user {{ fa.user }} (policy {{ fa.policy }}) on {{ fa.endpoint }}, token in {{ token_file | basename }}"
+
+- name: Services of the storage interfaces (flasharray.iscsi_portals, flasharray.nvme_portals)
+  ansible.builtin.include_tasks: interfaces.yml
+  vars:
+    fa_if: "{{ e.rhoso.cinder.flasharray }}"

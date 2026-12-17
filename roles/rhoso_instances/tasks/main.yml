@@ -1,0 +1,69 @@
+---
+- name: No check mode (k8s_exec runs its commands even under --check)
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - instances_action in ['shelve', 'unshelve', 'status']
+      - instances_action != 'unshelve' or instances_host is defined
+    fail_msg: >-
+      instances.yml has no dry run; -e instances_action=shelve|unshelve|status (unshelve needs
+      -e instances_host=<compute>[,<compute>...]|all, optionally -e instances_per_host=<n>)
+    quiet: true
+
+- name: State directory
+  ansible.builtin.file:
+    path: "{{ state_dir }}/instances"
+    state: directory
+    mode: "0700"
+
+- name: Inventory from an earlier shelve
+  ansible.builtin.slurp:
+    src: "{{ state_dir }}/instances/inventory.json"
+  register: ri_inv_file
+  failed_when: false
+
+- name: Instances and volumes now
+  ansible.builtin.include_tasks: live.yml
+
+# An instance on a host now replaces its entry; a shelved one (no host) keeps its own. So does one this playbook
+# stopped (SHUTOFF now, ACTIVE in the inventory, same host): a rerun of shelve must not forget to start it again.
+- name: Inventory
+  ansible.builtin.set_fact:
+    ri_inv: >-
+      {%- set inv = (ri_inv_file.content | b64decode | from_json) if ri_inv_file.content is defined else {} -%}
+      {%- set new = {} -%}
+      {%- for s in ri_live if s.host and s.status in ['ACTIVE', 'SHUTOFF'] -%}
+      {%-   set old = inv.get(s.id, {}) -%}
+      {%-   if not (s.status == 'SHUTOFF' and old.status | default('') == 'ACTIVE' and old.host | default('') == s.host) -%}
+      {%-     set _ = new.update({s.id: s}) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ inv | combine(new) }}
+
+- name: "{{ state_dir }}/instances/inventory.json"
+  ansible.builtin.copy:
+    content: "{{ ri_inv | to_nice_json }}\n"
+    dest: "{{ state_dir }}/instances/inventory.json"
+    mode: "0600"
+  when: instances_action == 'shelve'
+
+- name: Shelve
+  ansible.builtin.include_tasks: shelve.yml
+  when: instances_action == 'shelve'
+
+- name: Unshelve (instances_host = one compute, a comma-separated list, or all)
+  ansible.builtin.include_tasks: unshelve.yml
+  loop: >-
+    {{ (ri_inv.values() | map(attribute='host') | map('regex_replace', '\..*$', '') | unique | sort | list)
+       if instances_host == 'all' else instances_host.split(',') }}
+  loop_control:
+    loop_var: ri_host
+  when: instances_action == 'unshelve'
+
+# The report counts instances from ri_live: refresh it after a change, or it shows the state from before.
+- name: Instances and volumes after the change
+  ansible.builtin.include_tasks: live.yml
+  when: instances_action != 'status'
+
+- name: Report
+  ansible.builtin.include_tasks: report.yml

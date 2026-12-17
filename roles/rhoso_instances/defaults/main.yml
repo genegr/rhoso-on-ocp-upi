@@ -1,0 +1,5 @@
+---
+instances_action: status
+instances_batch: 10                 # instances per shelve / unshelve call (cinder-volume runs one replica)
+instances_wait_retries: 90          # x 10 s per batch
+instances_per_host: 0              # unshelve: at most this many per compute (0 = all; ACTIVE-before-shelve first)

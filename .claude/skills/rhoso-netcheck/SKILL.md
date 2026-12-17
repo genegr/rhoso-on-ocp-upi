@@ -24,8 +24,10 @@ The VDS path uses `plugins/modules/vmware_dvpg_security.py`, which sets only the
 ```bash
 ansible-playbook playbooks/netcheck.yml -e env=<name> [--limit localhost,jumpbox,<host>,...] [-e keep=true]
 ```
-1. Planned ranges (`netcheck.free_ranges`, NAD/MetalLB/allocation, floating IPs) must not answer: checked before any
-   test interface exists.
+1. Planned ranges (`netcheck.free_ranges`, NAD/MetalLB/allocation, floating IPs) must not answer, each pinged from
+   its own subnet (from anywhere else the ping leaves through the gateway and proves nothing): the jump box's test
+   addresses once up, with the array portals there as a positive control; the probe's legs; else routed. Before the
+   hosts' test addresses exist. Ranges the deployment now uses come out of the list.
 2. Jump box: test vNICs up at MTU 9000 (systemd-networkd); a probe container with one macvlan leg per test network
    (`netcheck.probe_ips`). `probe: false` NICs get the test address themselves.
 3. Hosts: temporary `rhoso-test-*` NetworkManager connections only (VLANs on `trunk_nic` for
@@ -43,4 +45,6 @@ ansible-playbook playbooks/netcheck.yml -e env=<name> [--limit localhost,jumpbox
 - 1500 works, 9000 fails: MTU on a switch/vSwitch in the path. Record per network; the design decides which networks
   run jumbo.
 - A planned address answers: the range is not free. Pick another range in `envs/<env>.yaml`, never "probably unused".
-- iSCSI: each fabric must reach its own portals; cross-fabric reachability isn't required.
+- iSCSI (3260, `flasharray.iscsi_portals`) and NVMe/TCP (4420 and a DF ping at the largest MTU, `flasharray.nvme_portals`,
+  from the hosts' NVMe addresses once the data plane has put them there, and from the jump box's second address on its
+  storage test vNICs): each fabric must reach its own portals; cross-fabric reachability isn't required.

@@ -1,8 +1,13 @@
 {#- OpenStackDataPlaneNodeSet (pre-provisioned): architecture lib/dataplane/nodeset + examples/va/hci nodeset values,
     adapted: management (native VLAN of the bond) keeps its address and the default route on br-ex; ctlplane,
-    internalapi and tenant are VLAN ports on br-ex; the iSCSI NICs carry storage / storage2. -#}
+    internalapi and tenant are VLAN ports on br-ex; each storage NIC carries the rhoso.networks with its edpm_nic
+    (storage + storagenvme, storage2 + storagenvme2). -#}
 {%- set nets = e.rhoso.networks | map(attribute='name') | list -%}
 {%- set mgmt_prefix = dp.mgmt.cidr.split('/')[1] -%}
+{%- set storage_nets = [] -%}
+{%- for i in range((e.rhoso.networks | selectattr('edpm_nic', 'defined') | map(attribute='edpm_nic') | max | default(-1)) + 1) -%}
+{%-   set _ = storage_nets.append(e.rhoso.networks | selectattr('edpm_nic', 'defined') | selectattr('edpm_nic', 'equalto', i) | map(attribute='name') | list) -%}
+{%- endfor -%}
 apiVersion: dataplane.openstack.org/v1beta1
 kind: OpenStackDataPlaneNodeSet
 metadata:
@@ -77,6 +82,9 @@ spec:
         edpm_mgmt_prefix: "{{ mgmt_prefix }}"
         edpm_mgmt_gateway: {{ dp.mgmt.gateway }}
         edpm_bond_options: "{{ dp.bond_options }}"
+        # Networks on each storage NIC (edpm_hosts[].iscsi_nics[i]): rhoso.networks with edpm_nic i, e.g. the iSCSI
+        # and the NVMe/TCP subnet of one fabric as two addresses on one NIC.
+        edpm_storage_networks: {{ storage_nets | to_json }}
         edpm_network_config_template: |
           ---
 {% raw %}
@@ -118,13 +126,15 @@ spec:
               addresses:
               - ip_netmask: {{ lookup('vars', network ~ '_ip') }}/{{ lookup('vars', network ~ '_cidr') }}
           {% endfor %}
-          {% for network, nic in [['storage', edpm_iscsi_nics[0]], ['storage2', edpm_iscsi_nics[1]]] %}
+          {% for nets in edpm_storage_networks %}
           - type: interface
-            name: {{ nic }}
-            mtu: {{ lookup('vars', network ~ '_mtu') }}
+            name: {{ edpm_iscsi_nics[loop.index0] }}
+            mtu: {{ lookup('vars', nets[0] ~ '_mtu') }}
             use_dhcp: false
             addresses:
+          {% for network in nets %}
             - ip_netmask: {{ lookup('vars', network ~ '_ip') }}/{{ lookup('vars', network ~ '_cidr') }}
+          {% endfor %}
           {% endfor %}
 {% endraw %}
   nodes:

@@ -240,8 +240,8 @@
 - name: Checks
   ansible.builtin.include_tasks: check.yml
   loop: >-
-    {%- set out = [{'phase': 'smoke', 'name': 'computes enabled and up', 'ok': vr_hosts | length == e.edpm_hosts | length,
-                    'detail': (vr_hosts | length) ~ ' of ' ~ (e.edpm_hosts | length) ~ ' edpm_hosts'}] -%}
+    {%- set out = [{'phase': 'smoke', 'name': 'computes enabled and up', 'ok': vr_hosts | length == vr_hosts_expected | int,
+                    'detail': (vr_hosts | length) ~ ' of ' ~ vr_hosts_expected ~ (' (verify_hosts)' if verify_hosts is defined else ' edpm_hosts')}] -%}
     {%- for r in vr_bind.results -%}
     {%-   set p = (r.stdout | default('{}') | from_json) if r.rc | default(1) == 0 else {} -%}
     {%-   set _ = out.append({'phase': 'smoke', 'name': 'port binding on ' ~ r.item.split('.')[0],

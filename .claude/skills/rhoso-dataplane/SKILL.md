@@ -22,7 +22,7 @@ real run on one host with `dataplane_limit`, with the user's go-ahead. Runs take
    without it), `nova-migration-ssh-key` (generated once in `.state/<env>/dataplane/`), `libvirt-secret`,
    `redhat-registry` (registry.redhat.io login taken from the cluster pull secret).
 2. ConfigMaps `edpm-multipath` (`multipath.conf.j2`, mounted for `edpm_multipathd`) and `nova-extra-config`
-   (`volume_use_multipath = True`, picked up by the default nova service). Custom service `pure-storage-udev` (the Pure
+   (`volume_use_multipath = True`, picked up by the default nova service). Custom service `pure-storage-udev` (nvme-tcp at boot through EDPM's `edpm_module_load`, Everpure's NVMe `iopolicy=queue-depth` udev rule, and the Pure
    udev rules the OCP nodes use).
 3. Node set `rhoso.dataplane.nodeset`, or with `rhoso.dataplane.cpu_groups` one node set per CPU group (hosts by
    model; ConfigMap `nova-cpu-<node set>` with `cpu_mode = custom` + `cpu_models`, service `nova-<node set>` = the
@@ -32,12 +32,19 @@ real run on one host with `dataplane_limit`, with the user's go-ahead. Runs take
    cluster"). The deployment covers all node sets (`ssh-known-hosts` runs across them, keeping cold migration between
    groups). Each node set is rendered to `.state/<env>/dataplane/nodeset-<name>.yaml`: management address and
    default route on `br-ex` over `bond0` (members from `rhoso.dataplane.models[<model>].bond_nics`), ctlplane/
-   internalapi/tenant as VLANs on `br-ex`, `storage`/`storage2` on the host's `iscsi_nics`, fixed IPs =
+   internalapi/tenant as VLANs on `br-ex`, the storage networks on the host's
+   `iscsi_nics` (`rhoso.networks` with `edpm_nic` i are addresses on NIC i: `storage` + `storagenvme`, `storage2` +
+   `storagenvme2`), fixed IPs =
    `<subnet>.<host number>`, `edpm_enable_chassis_gw` (floating IPs through the computes).
-4. Deployment `edpm-<dataplane_limit|all>[-<dataplane_run>]` with `ansibleLimit`, waits for Ready, then
+4. Deployment `edpm-<dataplane_limit|all>[-<dataplane_run>]` with `ansibleLimit` and only the node sets holding
+   those hosts (in another node set ansible finds no host and the deployment fails), waits for Ready, then
    `nova-manage cell_v2 discover_hosts` in `nova-cell0-conductor-0` (periodic discovery is off in RHOSO).
 
 ## Rules and gotchas
+- Network changes on deployed hosts (new networks, addresses, NICs): `configure-network` skips a host once
+  os-net-config has succeeded there, so the change lands in the node set but never on the host. Pass
+  `-e dataplane_network_update=true`: `edpm_network_config_update` as `ansibleExtraVars` of that deployment only
+  (in the node set, taking it out again would leave the node set waiting for yet another deployment).
 - A deployment is one-shot: a finished one (Ready or failed) is left as it is. To run again, pass
   `-e dataplane_run=<suffix>` for a new name. `-e dataplane_deploy=false` applies only the node set, to review the
   generated inventory. After a Nova config change, run only the Nova service, one node set per deployment

@@ -1,5 +1,11 @@
 ---
 # Live migration of the first instance (local disk + the attached Pure volume) to another compute.
+- name: Two computes to migrate between
+  ansible.builtin.assert:
+    that: vr_hosts | length > 1
+    fail_msg: "live migration needs two computes (verify_hosts lists {{ vr_hosts | length }}): --skip-tags migration"
+    quiet: true
+
 - name: Target compute
   ansible.builtin.set_fact:
     vr_mig_target: "{{ vr_hosts | reject('equalto', vr_vms[0].host) | first }}"

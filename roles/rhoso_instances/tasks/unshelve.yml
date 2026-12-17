@@ -1,0 +1,63 @@
+---
+# The inventory says where each instance was. Shelved ones come back on that compute (--host, compute API 2.91),
+# stopped ones are started; whoever was SHUTOFF before the shelve is stopped again afterwards.
+- name: Instances of {{ ri_host }} in the inventory (instances_per_host > 0 - that many of them)
+  ansible.builtin.set_fact:
+    ri_mine: "{{ ri_inv.values() | selectattr('host', 'match', ri_host ~ '(\\.|$)') | sort(attribute='name') | list }}"
+    ri_hosts: "{{ ri_inv.values() | map(attribute='host') | map('regex_replace', '\\..*$', '') | unique | sort }}"
+
+- name: "{{ ri_host }} is a compute of the inventory"
+  ansible.builtin.assert:
+    that: ri_mine | length > 0
+    fail_msg: "no instance of {{ ri_host }} in {{ state_dir }}/instances/inventory.json (hosts: {{ ri_hosts | join(', ') }})"
+    quiet: true
+
+- name: What to unshelve, start, stop again
+  ansible.builtin.set_fact:
+    ri_to_unshelve: "{{ ri_mine | selectattr('id', 'in', ri_status | dict2items | selectattr('value', 'equalto', 'SHELVED_OFFLOADED')
+                        | map(attribute='key') | list) | list }}"
+    ri_to_start: "{{ ri_mine | selectattr('status', 'equalto', 'ACTIVE')
+                     | selectattr('id', 'in', ri_status | dict2items | selectattr('value', 'equalto', 'SHUTOFF')
+                       | map(attribute='key') | list) | list }}"
+    ri_full_host: "{{ ri_mine[0].host }}"
+
+# A test sample (e.g. one existing instance per compute after a storage change): instances that were ACTIVE first.
+- name: Only {{ instances_per_host }} of them
+  ansible.builtin.set_fact:
+    ri_to_unshelve: "{{ ri_pick[:instances_per_host | int] }}"
+    ri_to_start: "{{ ri_to_start[:[0, instances_per_host | int - ri_pick[:instances_per_host | int] | length] | max] }}"
+  vars:
+    ri_pick: >-
+      {{ (ri_to_unshelve | selectattr('status', 'equalto', 'ACTIVE') | list
+          + ri_to_unshelve | rejectattr('status', 'equalto', 'ACTIVE') | list) }}
+  when: instances_per_host | int > 0
+
+- name: Unshelve on {{ ri_full_host }} in batches
+  ansible.builtin.include_tasks: batch.yml
+  vars:
+    ri_cmd: "openstack --os-compute-api-version 2.91 server unshelve --host {{ ri_full_host }}"
+    ri_target: ACTIVE
+  loop: "{{ ri_to_unshelve | map(attribute='id') | batch(instances_batch | int) | list }}"
+  loop_control:
+    loop_var: ri_ids
+    label: "{{ ri_ids | length }} instances"
+
+- name: Start in batches
+  ansible.builtin.include_tasks: batch.yml
+  vars:
+    ri_cmd: openstack server start
+    ri_target: ACTIVE
+  loop: "{{ ri_to_start | map(attribute='id') | batch(instances_batch | int) | list }}"
+  loop_control:
+    loop_var: ri_ids
+    label: "{{ ri_ids | length }} instances"
+
+- name: Stop again what was SHUTOFF before the shelve
+  ansible.builtin.include_tasks: batch.yml
+  vars:
+    ri_cmd: openstack server stop
+    ri_target: SHUTOFF
+  loop: "{{ ri_to_unshelve | selectattr('status', 'equalto', 'SHUTOFF') | map(attribute='id') | batch(instances_batch | int) | list }}"
+  loop_control:
+    loop_var: ri_ids
+    label: "{{ ri_ids | length }} instances"
