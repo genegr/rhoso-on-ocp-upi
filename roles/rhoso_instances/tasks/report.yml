@@ -1,0 +1,55 @@
+---
+# Read-only: instance states per compute, the array's hosts with their volume connections (Cinder's array user), iSCSI
+# sessions and NVMe subsystems on every compute (sysfs, no command).
+- name: Array session (Cinder user)
+  ansible.builtin.uri:
+    url: "https://{{ e.rhoso.cinder.flasharray.endpoint }}/api/2.46/login"
+    method: POST
+    headers:
+      api-token: "{{ lookup('ansible.builtin.file', state_dir ~ '/flasharray-' ~ e.rhoso.cinder.flasharray.user ~ '.token') | trim }}"
+    validate_certs: "{{ e.rhoso.cinder.flasharray.validate_certs }}"
+  register: ri_fa
+  no_log: true
+
+- name: Array hosts
+  ansible.builtin.uri:
+    url: "https://{{ e.rhoso.cinder.flasharray.endpoint }}/api/2.46/hosts"
+    headers:
+      x-auth-token: "{{ ri_fa.x_auth_token }}"
+    validate_certs: "{{ e.rhoso.cinder.flasharray.validate_certs }}"
+  register: ri_fa_hosts
+
+- name: iSCSI sessions on each compute
+  ansible.builtin.find:
+    paths: /sys/class/iscsi_session
+    file_type: any
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['edpm'] }}"
+  register: ri_iscsi
+
+- name: NVMe subsystems on each compute
+  ansible.builtin.find:
+    paths: /sys/class/nvme-subsystem
+    file_type: any
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['edpm'] }}"
+  register: ri_nvme
+
+- name: Summary
+  ansible.builtin.debug:
+    msg:
+      instances: >-
+        {%- set out = {} -%}
+        {%- for s in ri_live -%}
+        {%-   set k = (s.host.split('.')[0] or '(no host)') -%}
+        {%-   set _ = out.update({k: out.get(k, {}) | combine({s.status: out.get(k, {}).get(s.status, 0) + 1})}) -%}
+        {%- endfor -%}
+        {{ out }}
+      array_hosts_with_connections: >-
+        {{ ri_fa_hosts.json['items'] | selectattr('connection_count', 'gt', 0)
+           | map(attribute='name') | zip(ri_fa_hosts.json['items'] | selectattr('connection_count', 'gt', 0)
+                                          | map(attribute='connection_count') | map('string'))
+           | map('join', ': ') | list }}
+      computes: >-
+        {{ groups['edpm'] | zip(ri_iscsi.results | map(attribute='matched') | map('string') | map('regex_replace', '^', 'iscsi=')
+                                , ri_nvme.results | map(attribute='matched') | map('string') | map('regex_replace', '^', 'nvme=')) | map('join', ' ') | list }}

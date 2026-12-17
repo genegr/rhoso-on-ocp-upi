@@ -51,6 +51,20 @@ A 1500 failure is a layout problem. A 9000 failure only records that jumbo frame
 {%   endfor %}
 {% endfor %}
 
+{% if 'nvme-tcp' in e.flasharray.storage_services | default([]) %}
+## N7 NVMe/TCP portals (TCP 4420)
+| From | Portal | Result |
+|---|---|---|
+{% for r in jb.nc_jb_nvme.results | default([]) if r.skipped is not defined %}
+| jump box | {{ r.item }} | {{ res(r.msg is not defined) }} |
+{% endfor %}
+{% for h in hosts %}
+{%   for p in hostvars[h].nc_host.nvme | default([]) %}
+| {{ h }} | {{ p[0] }} | {{ res(p[1] == 'ok') }} |
+{%   endfor %}
+{% endfor %}
+
+{% endif %}
 ## N3 SSH to the ctlplane addresses
 {% for r in jb.nc_ssh.results | default([]) %}
 - {{ r.item }}: {{ res(r.msg is not defined) }}

@@ -22,7 +22,7 @@ real run on one host with `dataplane_limit`, with the user's go-ahead. Runs take
    without it), `nova-migration-ssh-key` (generated once in `.state/<env>/dataplane/`), `libvirt-secret`,
    `redhat-registry` (registry.redhat.io login taken from the cluster pull secret).
 2. ConfigMaps `edpm-multipath` (`multipath.conf.j2`, mounted for `edpm_multipathd`) and `nova-extra-config`
-   (`volume_use_multipath = True`, picked up by the default nova service). Custom service `pure-storage-udev` (the Pure
+   (`volume_use_multipath = True`, picked up by the default nova service). Custom service `pure-storage-udev` (nvme-tcp at boot through EDPM's `edpm_module_load`, Everpure's NVMe `iopolicy=queue-depth` udev rule, and the Pure
    udev rules the OCP nodes use).
 3. Node set `rhoso.dataplane.nodeset`, or with `rhoso.dataplane.cpu_groups` one node set per CPU group (hosts by
    model; ConfigMap `nova-cpu-<node set>` with `cpu_mode = custom` + `cpu_models`, service `nova-<node set>` = the

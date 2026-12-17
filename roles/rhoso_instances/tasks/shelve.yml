@@ -1,0 +1,38 @@
+---
+# With a volume (or booted from one): shelve --offload, so Nova disconnects every volume through the active back end.
+# Without: a stop is enough (nothing to reconnect). Instances in other states (ERROR, PAUSED, ...) are only reported.
+- name: What to shelve, what to stop
+  ansible.builtin.set_fact:
+    ri_to_shelve: "{{ ri_live | selectattr('status', 'in', ['ACTIVE', 'SHUTOFF']) | selectattr('host')
+                      | rejectattr('volumes', 'equalto', []) | list
+                      + ri_live | selectattr('status', 'in', ['ACTIVE', 'SHUTOFF']) | selectattr('host')
+                        | selectattr('volumes', 'equalto', []) | selectattr('bfv') | list }}"
+    ri_to_stop: "{{ ri_live | selectattr('status', 'equalto', 'ACTIVE') | selectattr('volumes', 'equalto', [])
+                    | rejectattr('bfv') | list }}"
+    ri_skipped: "{{ ri_live | rejectattr('status', 'in', ['ACTIVE', 'SHUTOFF', 'SHELVED_OFFLOADED']) | list }}"
+
+- name: Plan
+  ansible.builtin.debug:
+    msg:
+      - "shelve: {{ ri_to_shelve | length }}, stop: {{ ri_to_stop | length }}, already down: {{ ri_live | selectattr('status', 'in', ['SHELVED_OFFLOADED']) | list | length }}"
+      - "not touched (state): {{ ri_skipped | map(attribute='name') | zip(ri_skipped | map(attribute='status')) | map('join', ':') | list }}"
+
+- name: Shelve in batches
+  ansible.builtin.include_tasks: batch.yml
+  vars:
+    ri_cmd: openstack server shelve --offload
+    ri_target: SHELVED_OFFLOADED
+  loop: "{{ ri_to_shelve | map(attribute='id') | batch(instances_batch | int) | list }}"
+  loop_control:
+    loop_var: ri_ids
+    label: "{{ ri_ids | length }} instances"
+
+- name: Stop in batches
+  ansible.builtin.include_tasks: batch.yml
+  vars:
+    ri_cmd: openstack server stop
+    ri_target: SHUTOFF
+  loop: "{{ ri_to_stop | map(attribute='id') | batch(instances_batch | int) | list }}"
+  loop_control:
+    loop_var: ri_ids
+    label: "{{ ri_ids | length }} instances"

@@ -1,9 +1,12 @@
-- name: Everpure/Pure FlashArray udev rules
+{#- Everpure settings on the computes, outside the operator's own services; run by the ansibleee runner. The NVMe/TCP
+    part goes on whatever rhoso.cinder.transport says (like EDPM's own nvme-fabrics): harmless under iSCSI, and a host
+    is ready before Cinder switches. Which hosts get it is the deployment's choice (dataplane_limit). -#}
+- name: Everpure/Pure FlashArray host settings
   hosts: all
   become: true
   gather_facts: false
   tasks:
-    - name: /etc/udev/rules.d/99-pure-storage.rules
+    - name: /etc/udev/rules.d/99-pure-storage.rules (SCSI devices, the OCP nodes' rules)
       ansible.builtin.copy:
         dest: /etc/udev/rules.d/99-pure-storage.rules
         mode: "0644"
@@ -11,10 +14,33 @@
           {{ lookup('ansible.builtin.file', '/ocp/roles/storage_node/files/99-pure-storage.rules') | indent(10) }}
       register: pure_rules
 
+    # NVMe/TCP (Everpure "RHEL NVMe-TCP Quick Start"): nvme_tcp loaded at boot, native NVMe multipath (EDPM's default,
+    # nvme_core multipath=Y) with the queue-depth I/O policy on the array's subsystems. EDPM's own edpm_nvmeof loads
+    # nvme-fabrics the same way.
+    - name: nvme-tcp loaded now and at boot
+      ansible.builtin.import_role:
+        name: osp.edpm.edpm_module_load
+      vars:
+        modules:
+          - name: nvme-tcp
+
+    - name: /etc/udev/rules.d/99-pure-nvme.rules (I/O policy of the FlashArray NVMe subsystems)
+      ansible.builtin.copy:
+        dest: /etc/udev/rules.d/99-pure-nvme.rules
+        mode: "0644"
+        content: |
+          # Managed by rhoso-on-ocp-upi (pure-storage-udev service). Everpure RHEL NVMe-TCP Quick Start, step 7.
+          ACTION=="add|change", SUBSYSTEM=="nvme-subsystem", ATTR{model}=="Pure Storage FlashArray*", ATTR{iopolicy}="queue-depth"
+      register: pure_nvme_rules
+
     - name: Reload the udev rules
       ansible.builtin.command: udevadm control --reload-rules
-      when: pure_rules is changed
+      when: pure_rules is changed or pure_nvme_rules is changed
 
     - name: Apply them to existing block devices
       ansible.builtin.command: udevadm trigger --subsystem-match=block --action=change
       when: pure_rules is changed
+
+    - name: Apply them to existing NVMe subsystems
+      ansible.builtin.command: udevadm trigger --subsystem-match=nvme-subsystem --action=change
+      when: pure_nvme_rules is changed

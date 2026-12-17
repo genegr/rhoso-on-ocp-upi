@@ -1,5 +1,5 @@
 ---
-# Deploying RHOSO 18.0, "Creating the control plane", with the Pure FlashArray iSCSI back end for Cinder (certified
+# Deploying RHOSO 18.0, "Creating the control plane", with the Pure FlashArray back end for Cinder (iSCSI or NVMe/TCP, certified
 # partner image through OpenStackVersion customContainerImages) and Glance on Cinder. CR layout from
 # openstack-k8s-operators/architecture lib/control-plane (the base of the RHOSO examples), checked against the
 # installed CRDs by a server-side dry run.
@@ -15,6 +15,15 @@
     cp_osp_dir: "{{ state_dir }}/osp-secret"
     cp_pure_token_file: "{{ state_dir }}/flasharray-{{ e.rhoso.cinder.flasharray.user }}.token"
     cp_ovn_nic: "{{ (rn_pg_ifaces.values() | first)[e.rhoso.controlplane.ovn_datacentre_portgroup] }}"
+    # Cinder's transport to the array: iscsi (PureISCSIDriver) or nvme-tcp (PureNVMEDriver). Switching it on a running
+    # cloud: shelve the instances first (playbooks/instances.yml), see the rhoso-deploy skill.
+    cp_transport: "{{ e.rhoso.cinder.transport | default('iscsi') }}"
+
+- name: Cinder transport is iscsi or nvme-tcp
+  ansible.builtin.assert:
+    that: cp_transport in ['iscsi', 'nvme-tcp']
+    fail_msg: "rhoso.cinder.transport must be iscsi or nvme-tcp (is {{ cp_transport }})"
+    quiet: true
 
 - name: The OVN datacentre NIC has the same name on every node
   ansible.builtin.assert:
@@ -243,12 +252,15 @@
     command: >-
       openstack volume type {{ 'create --public' if cp_vtype.rc | default(1) != 0 else 'set' }}
       --property volume_backend_name={{ cinder_backend }}
-      --description "Everpure FlashArray (iSCSI, multipath)" {{ cinder_volume_type }}
+      --description "{{ cp_vtype_desc }}" {{ cinder_volume_type }}
+  vars:
+    cp_vtype_desc: "Everpure FlashArray ({{ 'NVMe/TCP' if cp_transport == 'nvme-tcp' else 'iSCSI' }}, multipath)"
   when: >-
     not ansible_check_mode and (
     cp_vtype.rc | default(1) != 0
     or (cp_vtype.stdout | from_json).properties | default('') | string
-       is not search('volume_backend_name\\W+' ~ cinder_backend ~ '\\b'))
+       is not search('volume_backend_name\\W+' ~ cinder_backend ~ '\\b')
+    or (cp_vtype.stdout | from_json).description | default('') != cp_vtype_desc)
 
 - name: Volume type {{ glance_volume_type }} (current)
   kubernetes.core.k8s_exec:

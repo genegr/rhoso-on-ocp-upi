@@ -208,6 +208,18 @@
       failed_when: false
       when: not ansible_check_mode
 
+    # The same interfaces with the nvme-tcp service (flasharray.storage_services): Cinder on NVMe/TCP.
+    - name: Array NVMe/TCP portals (TCP 4420)
+      ansible.builtin.wait_for:
+        host: "{{ item }}"
+        port: 4420
+        timeout: 3
+      loop: "{{ (e.flasharray.iscsi_portals.storage if 'storage' in nc_targets else [])
+                + (e.flasharray.iscsi_portals.storage_b if 'storage_b' in nc_targets else []) }}"
+      register: nc_nvme
+      failed_when: false
+      when: not ansible_check_mode and 'nvme-tcp' in e.flasharray.storage_services | default([])
+
     - name: Registries and content (HTTPS)
       ansible.builtin.uri:
         url: "{{ item }}"
@@ -239,6 +251,9 @@
           iscsi: "{{ nc_iscsi.results | default([]) | rejectattr('skipped', 'defined')
                      | map(attribute='item') | zip(nc_iscsi.results | default([]) | rejectattr('skipped', 'defined')
                      | map(attribute='msg', default='ok')) | list }}"
+          nvme: "{{ nc_nvme.results | default([]) | rejectattr('skipped', 'defined')
+                    | map(attribute='item') | zip(nc_nvme.results | default([]) | rejectattr('skipped', 'defined')
+                    | map(attribute='msg', default='ok')) | list }}"
           urls: "{{ nc_urls.results | map(attribute='item') | zip(nc_urls.results | map(attribute='status', default=-1)) | list }}"
           chronyd: "{{ (ansible_facts.services['chronyd.service'] | default({})).state | default('absent') }}"
           peers: "{{ nc_peer_ping.results | default([]) | rejectattr('skipped', 'defined')
@@ -292,6 +307,16 @@
       register: nc_jb_iscsi
       failed_when: false
       when: not ansible_check_mode
+
+    - name: Jump box -> array NVMe/TCP portals (TCP 4420)
+      ansible.builtin.wait_for:
+        host: "{{ item }}"
+        port: 4420
+        timeout: 3
+      loop: "{{ e.flasharray.iscsi_portals.storage + e.flasharray.iscsi_portals.storage_b }}"
+      register: nc_jb_nvme
+      failed_when: false
+      when: not ansible_check_mode and 'nvme-tcp' in e.flasharray.storage_services | default([])
 
     - name: SSH to every host's ctlplane address
       ansible.builtin.wait_for:

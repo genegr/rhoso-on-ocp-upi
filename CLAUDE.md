@@ -54,6 +54,11 @@ nodes. Ansible drives every step from that repo's pinned toolbox container on th
   the EUS distro-sync) carry `node.session.conn_reopen_log_freq`, which nova_compute's iscsiadm rejects ("config file
   ... invalid"): every attach to that target fails, and so does live migration with a volume (found 2026-11-14:
   hand-made 500 GB volumes per compute from 2026-11-05, logged in on two hosts). `verify.yml` checks it.
+- **Cinder's transport (`rhoso.cinder.transport` iscsi | nvme-tcp) never switches under attached volumes**: Nova
+  keeps each attachment's connection details, and a detach through the other driver leaves the array connection
+  behind. Shelve every instance first (`instances.yml`), switch, unshelve compute by compute; the steps are in the
+  rhoso-deploy skill. NVMe/TCP also needs the array's storage interfaces with `nvme-tcp` and the OCP repo's
+  `storage.nvme_host` (unique NQNs on the masters).
 - Computes with different CPUs: Nova's default `host-model` breaks live migration between them ("guest CPU doesn't
   match specification: missing features"). `rhoso.dataplane.cpu_groups` = one node set per CPU group, each with its
   own Nova service and `cpu_models` (pick with `virsh hypervisor-cpu-compare` inside `nova_compute`).
@@ -92,7 +97,8 @@ docs/                                   network-requirements.md (doc-sourced che
 playbooks/, roles/                      discover, netcheck, edpm_*, then the RHOSO phases (rhoso.yml: tags
                                         operators, networks, flasharray, controlplane, dataplane), verify.yml,
                                         router.yml (VyOS, OVA from ../vyos-vsphere-image), images.yml, tenant.yml,
-                                        tempest.yml, rhoso_teardown.yml
+                                        instances.yml (shelve / unshelve every instance), tempest.yml,
+                                        rhoso_teardown.yml
 plugins/modules/                        vmware_dvpg_security
 .claude/skills/                         rhoso-* skills: lab (end-to-end runbook, the entry point), jumpbox,
                                         discover, netcheck, edpm-prep, deploy, dataplane, router, verify, tenant,

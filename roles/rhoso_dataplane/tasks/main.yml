@@ -164,7 +164,7 @@
     label: "{{ item.nova }}"
 
 # Nova multipath needs no custom service: the default nova service mounts the optional ConfigMap nova-extra-config.
-- name: Custom data-plane service pure-storage-udev (the OCP nodes' Pure udev rules, from the OCP repo)
+- name: Custom data-plane service pure-storage-udev (Pure udev rules from the OCP repo; nvme-tcp + NVMe I/O policy)
   kubernetes.core.k8s:
     definition:
       apiVersion: dataplane.openstack.org/v1beta1

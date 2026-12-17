@@ -7,6 +7,7 @@
     vr_dir: "{{ state_dir }}/verify"
     vr_key: "{{ state_dir }}/verify/id_rsa"
     vos: openstack                     # admin project (the pod CLI ignores --os-project-name)
+    vr_transport: "{{ e.rhoso.cinder.transport | default('iscsi') }}"   # what the storage checks look for
 
 - name: The external network is configured (networks.external, rhoso.verify.external)
   ansible.builtin.assert:
@@ -29,8 +30,12 @@
 
 - name: Compute hosts (enabled and up)
   ansible.builtin.set_fact:
+    # -e verify_hosts=compute-0[,compute-1]: test instances only there (e.g. the first compute of a rolling change).
     vr_hosts: "{{ vr_cs.stdout | from_json | selectattr('Status', 'equalto', 'enabled')
-                  | selectattr('State', 'equalto', 'up') | map(attribute='Host') | sort }}"
+                  | selectattr('State', 'equalto', 'up') | map(attribute='Host')
+                  | select('match', '^(' ~ (verify_hosts.split(',') | join('|') if verify_hosts is defined else '.*') ~ ')(\\.|$)')
+                  | sort }}"
+    vr_hosts_expected: "{{ verify_hosts.split(',') | length if verify_hosts is defined else e.edpm_hosts | length }}"
     vr_hosts_all: "{{ vr_cs.stdout | from_json | map(attribute='Host') | sort }}"
 
 - name: Networks

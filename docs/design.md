@@ -132,10 +132,11 @@ image tag (matching the RHOSO release, S1), the images and the toolbox.
 - **Network config** (`edpm_network_config_template`):
   - `br-ex` sits over an active-backup bond, with the management address and the default route;
   - ctlplane, internalapi and tenant are VLAN ports on `br-ex`;
-  - each iSCSI fabric has its own NIC, with no bond, because multipath does the redundancy;
+  - each storage fabric has its own NIC, with no bond, because multipath does the redundancy;
   - the NIC names come per host model (`rhoso.dataplane.models`).
 - **Services.** The standard set (bootstrap through libvirt), plus:
-  - `pure-storage-udev`: the Pure udev rules, the same as the OCP nodes';
+  - `pure-storage-udev`: the Pure udev rules, the same as the OCP nodes', plus `nvme-tcp` at boot and the NVMe I/O
+    policy rule;
   - `nova-<node set>`: Nova with multipath on (`volume_use_multipath`) and the guest CPU model of the node set.
 
   The Pure `multipath.conf` reaches `edpm_multipathd` through a ConfigMap.
@@ -152,14 +153,26 @@ image tag (matching the RHOSO release, S1), the images and the toolbox.
 
 ## 6. Storage
 
-- **Cinder.** One back end `pure` (`PureISCSIDriver`), which is also the default volume type. `cinder-volume` runs
-  on the masters with the storage NAD, `use_multipath_for_image_xfer`, and the array token in
-  `cinder-volume-pure-secret` (S2).
+- **Cinder.** One back end `pure`, which is also the default volume type. `cinder-volume` runs on the masters with
+  the storage NAD, `use_multipath_for_image_xfer`, and the array token in `cinder-volume-pure-secret` (S2). The
+  transport is `rhoso.cinder.transport`: `iscsi` (`PureISCSIDriver`, `pure_iscsi_cidr_list`) or `nvme-tcp`
+  (`PureNVMEDriver`, `pure_nvme_transport = tcp`, `pure_nvme_cidr_list`). Both use the same fabrics and NICs.
 - **The array user** is dedicated to Cinder: `rhoso.cinder.flasharray.user`, in the built-in `storage_admin` policy,
   created by `rhoso_flasharray`. Its API token is shown by the array only at creation, so it's stored in
   `.state/<env>/` and checked by logging in. The admin token stays in the vault.
-- **iSCSI only.** Both fabrics on every compute and every master, with multipath on both sides (N7, S3).
-  `verify.yml` checks the paths.
+- **Both fabrics** on every compute and every master, with multipath on both sides (N7, S3). `verify.yml` checks the
+  paths: dm-multipath and iSCSI sessions, or the native NVMe multipath controllers.
+- **NVMe/TCP** (S5). Nothing changes in the node set, the networks, Glance or Nova; around Cinder:
+  - the array's storage interfaces carry `nvme-tcp` next to `iscsi` (`flasharray.storage_services`, applied by
+    `rhoso.yml --tags flasharray`), because PX-CSI and other hosts stay on iSCSI;
+  - the masters get `nvme_tcp` and a unique NVMe host NQN each (OCP repo `storage.nvme_host`): RHCOS ships one NQN
+    for every node, and the array tells hosts apart by it;
+  - the computes get `nvme-tcp` at boot and Everpure's `iopolicy=queue-depth` udev rule (`pure-storage-udev`). EDPM
+    already loads `nvme-fabrics`, installs nvme-cli, mounts `/etc/nvme` into `nova_compute`; the NQN comes from the
+    DMI UUID; native NVMe multipath is on.
+  - The driver creates its own array hosts by NQN (`<host>-<system uuid>-cinder`), apart from the iSCSI ones.
+  - Existing attachments keep the transport they were made with. Switching: shelve every instance (offloaded: the
+    old driver disconnects the volumes), switch, then unshelve each compute's instances on it (`instances.yml`).
 - **iSCSI belongs to OpenStack** on the computes. A record left by a hand-made login with the host's newer
   `iscsiadm` makes `nova_compute`'s `iscsiadm` fail on that target, and with it every attach and every live
   migration with a volume. `verify.yml` checks for such records.
@@ -167,7 +180,7 @@ image tag (matching the RHOSO release, S1), the images and the toolbox.
   (`glance_volume_type`). With a plain type, concurrent downloads of one image, such as the same image booting on
   several computes, fail on "attaching". The Cinder quota of project `service` is unlimited (`glance_service_quota`),
   because its default of 10 volumes caps the number of images.
-- **Not deployed:** Cinder backup, Manila, Swift, and NVMe for Cinder.
+- **Not deployed:** Cinder backup, Manila, Swift.
 
 ## 7. External access (`router.yml`)
 
@@ -242,6 +255,7 @@ image tag (matching the RHOSO release, S1), the images and the toolbox.
 | 2026-11-14 | Image signature verification not enforced in Nova | enforced | No signing workflow in the lab; Tempest is told so |
 | 2026-11-14 | Standard admin and tenant passwords from the vault | generated passwords | Lab convenience; the admin password goes through the Keystone API |
 | 2026-11-14 | Control plane on the compact cluster's VMs | bare-metal OCP nodes | Proof of concept of FlashArray performance; control plane under load out of scope (V3). If that changes: 3 compact nodes on bare metal |
+| 2026-12-17 | Cinder on NVMe/TCP (`PureNVMEDriver`), same ports as iSCSI | iSCSI | The PoC measures the FlashArray; PX-CSI stays on iSCSI, so the ports carry both. Instances shelved, then unshelved compute by compute (one compute tested first) |
 
 ## 11. Open items and limits
 

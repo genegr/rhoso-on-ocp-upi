@@ -43,4 +43,5 @@ ansible-playbook playbooks/netcheck.yml -e env=<name> [--limit localhost,jumpbox
 - 1500 works, 9000 fails: MTU on a switch/vSwitch in the path. Record per network; the design decides which networks
   run jumbo.
 - A planned address answers: the range is not free. Pick another range in `envs/<env>.yaml`, never "probably unused".
-- iSCSI: each fabric must reach its own portals; cross-fabric reachability isn't required.
+- iSCSI (3260) and, with `nvme-tcp` in `flasharray.storage_services`, NVMe/TCP (4420): each fabric must reach its own
+  portals; cross-fabric reachability isn't required.

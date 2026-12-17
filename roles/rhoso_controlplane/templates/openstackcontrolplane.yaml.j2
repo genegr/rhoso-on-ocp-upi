@@ -4,8 +4,10 @@
 {%- set lb = e.rhoso.ranges.metallb[0] -%}
 {%- set ia = cp_net.internalapi.split('/')[0].rsplit('.', 1)[0] -%}
 {%- set cpl = cp_net.ctlplane.split('/')[0].rsplit('.', 1)[0] -%}
-{%- set iscsi_cidrs = e.rhoso.networks | selectattr('ocp_ip_owner', 'defined') | selectattr('ocp_ip_owner', 'equalto', 'ocp-storage')
-                      | map(attribute='cidr') | join(',') -%}
+{#- The storage fabrics (networks whose OCP-side addresses the OCP repo's storage phase owns): Cinder uses only the
+    array portals in them, for either transport. -#}
+{%- set storage_cidrs = e.rhoso.networks | selectattr('ocp_ip_owner', 'defined') | selectattr('ocp_ip_owner', 'equalto', 'ocp-storage')
+                        | map(attribute='cidr') | join(',') -%}
 {%- macro internal(pool='internalapi', ip=ia ~ '.' ~ lb) -%}
 override:
   service:
@@ -74,9 +76,16 @@ spec:
             enabled_backends = pure
             [pure]
             volume_backend_name = pure
+{% if cp_transport == 'nvme-tcp' %}
+            volume_driver = cinder.volume.drivers.pure.PureNVMEDriver
+            pure_nvme_transport = tcp
+            san_ip = {{ e.rhoso.cinder.flasharray.endpoint }}
+            pure_nvme_cidr_list = {{ storage_cidrs }}
+{% else %}
             volume_driver = cinder.volume.drivers.pure.PureISCSIDriver
             san_ip = {{ e.rhoso.cinder.flasharray.endpoint }}
-            pure_iscsi_cidr_list = {{ iscsi_cidrs }}
+            pure_iscsi_cidr_list = {{ storage_cidrs }}
+{% endif %}
             use_multipath_for_image_xfer = true
   designate:
     enabled: false

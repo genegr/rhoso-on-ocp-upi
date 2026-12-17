@@ -1,6 +1,7 @@
 ---
-# Pure iSCSI from the computes: a volume attached to the first instance (multipath on its compute, write/read in the
-# guest), and an instance booted from a volume.
+# Pure volumes from the computes: a volume attached to the first instance (paths on both fabrics on its compute:
+# dm-multipath + iSCSI sessions, or with rhoso.cinder.transport nvme-tcp the native NVMe multipath controllers read
+# from sysfs; write/read in the guest), and an instance booted from a volume.
 # iSCSI records made on a compute outside OpenStack, by an iscsiadm newer than nova_compute's, make every os-brick call
 # on that target fail (found 2026-11-14 on two computes: "Unknown parameter name node.session.conn_reopen_log_freq",
 # every attach failed). Read-only: the record files, for that parameter (podman exec over SSH is refused on the
@@ -69,6 +70,7 @@
   register: vr_mp
   changed_when: false
   failed_when: false
+  when: vr_transport == 'iscsi'
 
 - name: iSCSI sessions on {{ vr_vms[0].host }}
   ansible.builtin.command: iscsiadm -m session
@@ -76,6 +78,38 @@
   register: vr_iscsi
   changed_when: false
   failed_when: false
+  when: vr_transport == 'iscsi'
+
+# NVMe/TCP: one controller per portal reached, all in one subsystem (native multipath). sysfs only, no command.
+- name: NVMe controllers on {{ vr_vms[0].host }}
+  ansible.builtin.find:
+    paths: /sys/class/nvme
+    file_type: any
+  delegate_to: "{{ vr_vms[0].host.split('.')[0] }}"
+  register: vr_nvme_ctrls
+  when: vr_transport == 'nvme-tcp'
+
+- name: Their model, transport address and state
+  ansible.builtin.slurp:
+    src: "{{ item.0 }}/{{ item.1 }}"
+  delegate_to: "{{ vr_vms[0].host.split('.')[0] }}"
+  loop: "{{ vr_nvme_ctrls.files | default([]) | map(attribute='path') | product(['model', 'address', 'state']) | list }}"
+  loop_control:
+    label: "{{ item.0 | basename }}/{{ item.1 }}"
+  register: vr_nvme_attrs
+  failed_when: false
+  when: vr_transport == 'nvme-tcp'
+
+- name: Pure NVMe controllers
+  ansible.builtin.set_fact:
+    vr_nvme: >-
+      {%- set c = {} -%}
+      {%- for r in vr_nvme_attrs.results | default([]) if r.content is defined -%}
+      {%-   set k = r.item.0 | basename -%}
+      {%-   set _ = c.update({k: c.get(k, {}) | combine({r.item.1: r.content | b64decode | trim})}) -%}
+      {%- endfor -%}
+      {{ c.values() | selectattr('model', 'defined') | selectattr('model', 'match', 'Pure Storage FlashArray') | list }}
+  when: vr_transport == 'nvme-tcp'
 
 # The bus (virtio-blk vdX or virtio-scsi sdX) depends on the image/flavor: take the second disk, whatever its name.
 - name: The disk inside the guest
@@ -179,15 +213,29 @@
       ok: "{{ vr_vol_state.stdout | default('') | trim == 'in-use' }}"
       detail: "{{ vr_vol_state.stdout | default('') | trim }}"
     - phase: storage
-      name: "multipath on {{ vr_vms[0].host.split('.')[0] }}: PURE device, >= 2 active paths"
-      ok: "{{ 'PURE' in vr_mp.stdout | default('') and (vr_mp.stdout | default('') | regex_findall('active ready running') | length) >= 2 }}"
-      detail: "{{ vr_mp.stdout | default('') | regex_findall('active ready running') | length }} active paths"
-    - phase: storage
-      name: "iSCSI sessions on both fabrics"
+      name: >-
+        {{ vr_vms[0].host.split('.')[0] }}: {{ 'multipath: PURE device, >= 2 active paths' if vr_transport == 'iscsi'
+           else 'native NVMe multipath: >= 2 live Pure controllers' }}
       ok: >-
-        {{ e.flasharray.iscsi_portals.storage | select('in', vr_iscsi.stdout | default('')) | list | length > 0
-           and e.flasharray.iscsi_portals.storage_b | select('in', vr_iscsi.stdout | default('')) | list | length > 0 }}
-      detail: "{{ vr_iscsi.stdout_lines | default([]) | length }} sessions"
+        {{ ('PURE' in vr_mp.stdout | default('') and (vr_mp.stdout | default('') | regex_findall('active ready running') | length) >= 2)
+           if vr_transport == 'iscsi' else (vr_nvme | default([]) | selectattr('state', 'equalto', 'live') | list | length >= 2) }}
+      detail: >-
+        {{ (vr_mp.stdout | default('') | regex_findall('active ready running') | length ~ ' active paths') if vr_transport == 'iscsi'
+           else (vr_nvme | default([]) | selectattr('state', 'equalto', 'live') | list | length ~ ' live of '
+                 ~ vr_nvme | default([]) | length ~ ' controllers') }}
+    - phase: storage
+      name: "{{ 'iSCSI sessions' if vr_transport == 'iscsi' else 'NVMe/TCP controllers' }} on both fabrics"
+      ok: >-
+        {%- set seen = vr_iscsi.stdout | default('') if vr_transport == 'iscsi'
+                       else vr_nvme | default([]) | selectattr('state', 'equalto', 'live') | map(attribute='address')
+                            | map('regex_replace', '$', ',') | join(' ') -%}
+        {%- set mark = ['', ':'] if vr_transport == 'iscsi' else ['traddr=', ','] -%}
+        {{ e.flasharray.iscsi_portals.storage | map('regex_replace', '^(.*)$', mark[0] ~ '\1' ~ mark[1]) | select('in', seen) | list | length > 0
+           and e.flasharray.iscsi_portals.storage_b | map('regex_replace', '^(.*)$', mark[0] ~ '\1' ~ mark[1]) | select('in', seen) | list | length > 0 }}
+      detail: >-
+        {{ (vr_iscsi.stdout_lines | default([]) | length ~ ' sessions') if vr_transport == 'iscsi'
+           else (vr_nvme | default([]) | selectattr('state', 'equalto', 'live') | map(attribute='address')
+                 | map('regex_search', 'traddr=[0-9.]+') | join(' ')) }}
     - phase: storage
       name: guest writes and reads the volume
       ok: "{{ (vr_marker.stdout | default('') | trim) == verify_marker }}"

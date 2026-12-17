@@ -1,0 +1,33 @@
+---
+- name: Servers (all projects)
+  kubernetes.core.k8s_exec:
+    command: openstack server list --all-projects --long -f json
+  register: ri_servers
+  changed_when: false
+  failed_when: ri_servers.rc | default(1) != 0
+
+- name: Volumes (all projects)
+  kubernetes.core.k8s_exec:
+    command: openstack volume list --all-projects --long -f json
+  register: ri_volumes
+  changed_when: false
+  failed_when: ri_volumes.rc | default(1) != 0
+
+- name: Instances now (id, name, status, host, boot from volume, attached volumes)
+  ansible.builtin.set_fact:
+    ri_live: >-
+      {%- set att = {} -%}
+      {%- for v in ri_volumes.stdout | from_json -%}
+      {%-   for a in v['Attached to'] | default([]) -%}
+      {%-     set _ = att.update({a.server_id: att.get(a.server_id, []) + [v.ID]}) -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {%- set out = [] -%}
+      {%- for s in ri_servers.stdout | from_json -%}
+      {%-   set _ = out.append({'id': s.ID, 'name': s.Name, 'status': s.Status, 'host': s.Host | default('') or '',
+                                'bfv': (s['Image ID'] | default('') | string) is search('booted from volume')
+                                       or (s['Image ID'] | default('') | string) == '',
+                                'volumes': att.get(s.ID, []) | sort}) -%}
+      {%- endfor -%}
+      {{ out }}
+    ri_status: "{{ ri_servers.stdout | from_json | items2dict(key_name='ID', value_name='Status') }}"
