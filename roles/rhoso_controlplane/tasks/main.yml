@@ -21,8 +21,14 @@
 
 - name: Cinder transport is iscsi or nvme-tcp
   ansible.builtin.assert:
-    that: cp_transport in ['iscsi', 'nvme-tcp']
-    fail_msg: "rhoso.cinder.transport must be iscsi or nvme-tcp (is {{ cp_transport }})"
+    that:
+      - cp_transport in ['iscsi', 'nvme-tcp']
+      - cp_transport == 'iscsi' or (e.flasharray.nvme_portals | default({}, true)).values() | map('list') | flatten | length > 0
+      - cp_transport == 'iscsi' or e.rhoso.networks | selectattr('san', 'defined') | selectattr('san', 'equalto', 'nvme-tcp') | list | length > 0
+    fail_msg: >-
+      rhoso.cinder.transport must be iscsi or nvme-tcp (is {{ cp_transport }}); nvme-tcp needs array ports with the
+      nvme-tcp service (flasharray.nvme_portals, rhoso.yml --tags flasharray) and their subnets in rhoso.networks
+      (san: nvme-tcp)
     quiet: true
 
 - name: The OVN datacentre NIC has the same name on every node
@@ -249,18 +255,25 @@
   kubernetes.core.k8s_exec:
     namespace: "{{ rhoso_namespace }}"
     pod: openstackclient
+    # Only what differs: Cinder refuses any extra-spec update on a type in use, even to the same value ("Volume Type
+    # is currently in use", HTTP 400, found 2026-12-17 when only the description changed with the transport).
     command: >-
-      openstack volume type {{ 'create --public' if cp_vtype.rc | default(1) != 0 else 'set' }}
-      --property volume_backend_name={{ cinder_backend }}
-      --description "{{ cp_vtype_desc }}" {{ cinder_volume_type }}
+      openstack volume type {{ 'create --public' if cp_vtype_new else 'set' }}
+      {{ ('--property volume_backend_name=' ~ cinder_backend) if cp_vtype_new or cp_vtype_backend_differs else '' }}
+      {{ ('--description "' ~ cp_vtype_desc ~ '"') if cp_vtype_new or cp_vtype_desc_differs else '' }}
+      {{ cinder_volume_type }}
   vars:
     cp_vtype_desc: "Everpure FlashArray ({{ 'NVMe/TCP' if cp_transport == 'nvme-tcp' else 'iSCSI' }}, multipath)"
-  when: >-
-    not ansible_check_mode and (
-    cp_vtype.rc | default(1) != 0
-    or (cp_vtype.stdout | from_json).properties | default('') | string
-       is not search('volume_backend_name\\W+' ~ cinder_backend ~ '\\b')
-    or (cp_vtype.stdout | from_json).description | default('') != cp_vtype_desc)
+    cp_vtype_new: "{{ cp_vtype.rc | default(1) != 0 }}"
+    # No backslashes: in a templated var they reach the regex doubled (found 2026-12-17).
+    cp_vtype_props: "{{ {} if cp_vtype_new else (cp_vtype.stdout | from_json).properties | default({}) }}"
+    cp_vtype_backend_differs: >-
+      {{ not cp_vtype_new
+         and ((cp_vtype_props.get('volume_backend_name') != cinder_backend) if cp_vtype_props is mapping
+              else (cp_vtype_props | string
+                    is not search('volume_backend_name[^A-Za-z0-9_]+' ~ cinder_backend ~ '([^A-Za-z0-9_]|$)'))) }}
+    cp_vtype_desc_differs: "{{ not cp_vtype_new and (cp_vtype.stdout | from_json).description | default('') != cp_vtype_desc }}"
+  when: not ansible_check_mode and (cp_vtype_new or cp_vtype_backend_differs or cp_vtype_desc_differs)
 
 - name: Volume type {{ glance_volume_type }} (current)
   kubernetes.core.k8s_exec:

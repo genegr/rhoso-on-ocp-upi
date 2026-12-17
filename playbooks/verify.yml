@@ -237,21 +237,26 @@
               ok: false
               detail: "{{ ansible_failed_result.msg | default(ansible_failed_result.stderr | default('')) | truncate(300) }}"
 
-    - name: Cleanup
-      ansible.builtin.include_role:
-        name: rhoso_verify
-        tasks_from: cleanup
-        apply: {tags: [always]}
-      when: not (keep | default(false) | bool)
+    # The report is written even when the cleanup fails (found 2026-12-17: a dropped Nova API connection during the
+    # delete lost a whole run's results); rerun with --tags cleanup for the leftovers.
+    - name: Cleanup, then the report
       tags: [always]
-
-    - name: Report
-      ansible.builtin.include_role:
-        name: rhoso_verify
-        tasks_from: report
-        apply: {tags: [always]}
-      when: vr_checks is defined
-      tags: [always]
+      block:
+        - name: Cleanup
+          ansible.builtin.include_role:
+            name: rhoso_verify
+            tasks_from: cleanup
+            apply: {tags: [always]}
+          when: not (keep | default(false) | bool)
+          tags: [always]
+      always:
+        - name: Report
+          ansible.builtin.include_role:
+            name: rhoso_verify
+            tasks_from: report
+            apply: {tags: [always]}
+          when: vr_checks is defined
+          tags: [always]
 
 # ---------------------------------------------------------------------------------------------------------------
 - name: Jump box test leg - remove the address

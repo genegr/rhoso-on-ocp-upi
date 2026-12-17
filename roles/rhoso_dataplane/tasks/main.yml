@@ -7,6 +7,10 @@
 #                              deployment), e.g. a node set's nova-<node set> service after a Nova config change,
 #   -e dataplane_nodesets=<a,b>  with only these node sets (default: all; one per run with dataplane_services).
 # A deployment is a one-shot run: a finished one is left as it is; -e dataplane_run=<suffix> starts a new one.
+#   -e dataplane_network_update=true  os-net-config runs again on deployed hosts (edpm_network_config_update; without
+#                              it configure-network skips a host whose network it has configured once), e.g. new
+#                              networks in rhoso.networks. Set as ansibleExtraVars of this deployment only: a
+#                              setting in the node set would leave it waiting for another deployment once removed.
 # One node set (rhoso.dataplane.nodeset) by default. With rhoso.dataplane.cpu_groups, one node set per group (hosts by
 # model), each with its own Nova service carrying the group's guest CPU models (cpu_mode custom): host-model breaks
 # live migration between different CPUs ("guest CPU doesn't match specification: missing features").
@@ -228,6 +232,31 @@
   register: dp_existing
   when: dataplane_deploy | default(true) | bool
 
+# With dataplane_limit only the node sets holding a limited host: in the others ansible stops with "no hosts to
+# target" and the deployment fails (found 2026-12-17: a one-host deployment over two node sets).
+- name: Node sets of {{ dp_deployment }}
+  ansible.builtin.set_fact:
+    dp_deploy_nodesets: >-
+      {%- set limit = (dataplane_limit | default('')).split(',') | select | list -%}
+      {%- set out = [] -%}
+      {%- for n in dp_nodesets
+            if (dataplane_nodesets is defined and n.name in dataplane_nodesets.split(','))
+               or (dataplane_nodesets is not defined
+                   and (not limit or n.hosts | map(attribute='name') | intersect(limit) | length > 0)) -%}
+      {%-   set _ = out.append(n.name) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: dataplane_limit / dataplane_nodesets name hosts and node sets of this environment
+  ansible.builtin.assert:
+    that:
+      - dp_deploy_nodesets | length > 0
+      - (dataplane_limit | default('')).split(',') | select | difference(e.edpm_hosts | map(attribute='name')) | length == 0
+    fail_msg: >-
+      dataplane_limit {{ dataplane_limit | default('') }} / dataplane_nodesets {{ dataplane_nodesets | default('') }}:
+      hosts must be edpm_hosts names, node sets {{ dp_nodesets | map(attribute='name') | join(', ') }}
+    quiet: true
+
 - name: OpenStackDataPlaneDeployment {{ dp_deployment }} (created once)
   kubernetes.core.k8s:
     definition:
@@ -237,9 +266,10 @@
         name: "{{ dp_deployment }}"
         namespace: "{{ rhoso_namespace }}"
       spec: >-
-        {{ {'nodeSets': dataplane_nodesets.split(',') if dataplane_nodesets is defined
-                        else dp_nodesets | map(attribute='name') | list}
+        {{ {'nodeSets': dp_deploy_nodesets}
            | combine({'ansibleLimit': dataplane_limit} if dataplane_limit is defined else {})
+           | combine({'ansibleExtraVars': {'edpm_network_config_update': true}}
+                     if dataplane_network_update | default(false) | bool else {})
            | combine({'servicesOverride': dataplane_services.split(',')} if dataplane_services is defined else {}) }}
   when: dataplane_deploy | default(true) | bool and dp_existing.resources | length == 0
 

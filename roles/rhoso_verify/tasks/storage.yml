@@ -230,8 +230,11 @@
                        else vr_nvme | default([]) | selectattr('state', 'equalto', 'live') | map(attribute='address')
                             | map('regex_replace', '$', ',') | join(' ') -%}
         {%- set mark = ['', ':'] if vr_transport == 'iscsi' else ['traddr=', ','] -%}
-        {{ e.flasharray.iscsi_portals.storage | map('regex_replace', '^(.*)$', mark[0] ~ '\1' ~ mark[1]) | select('in', seen) | list | length > 0
-           and e.flasharray.iscsi_portals.storage_b | map('regex_replace', '^(.*)$', mark[0] ~ '\1' ~ mark[1]) | select('in', seen) | list | length > 0 }}
+        {%- set portals = e.flasharray.iscsi_portals if vr_transport == 'iscsi'
+                          else {'storage': e.flasharray.nvme_portals.storage.values() | map('regex_replace', '/.*$', '') | list,
+                                'storage_b': e.flasharray.nvme_portals.storage_b.values() | map('regex_replace', '/.*$', '') | list} -%}
+        {{ portals.storage | map('regex_replace', '^(.*)$', mark[0] ~ '\1' ~ mark[1]) | select('in', seen) | list | length > 0
+           and portals.storage_b | map('regex_replace', '^(.*)$', mark[0] ~ '\1' ~ mark[1]) | select('in', seen) | list | length > 0 }}
       detail: >-
         {{ (vr_iscsi.stdout_lines | default([]) | length ~ ' sessions') if vr_transport == 'iscsi'
            else (vr_nvme | default([]) | selectattr('state', 'equalto', 'live') | map(attribute='address')

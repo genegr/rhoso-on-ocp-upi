@@ -28,7 +28,7 @@ defaults (`roles/rhoso_verify/defaults/main.yml`).
 | `base` | yes (Tempest needs them) | external network + no-DHCP subnet with the pool; flavors; CirrOS image `active` and stored as `image-<id>` volume on `@pure` |
 | `smoke` | no | instance ACTIVE on each compute (`--availability-zone nova:<host>`); SSH to each floating IP from the test leg; login with the metadata key, DHCP address, MTU = network MTU; ping from the first instance to all others |
 | `gateway` | — | INFO only: router gateway port binding, OVN gateway chassis priorities, distributed FIP setting |
-| `storage` | no | volume in-use; with iSCSI `multipath -ll` on the compute shows PURE with ≥ 2 active paths and iSCSI sessions on both fabrics; with `rhoso.cinder.transport: nvme-tcp` ≥ 2 live Pure NVMe controllers (sysfs) on both fabrics; guest writes/reads a marker on `/dev/vdb`; a volume created from the image (cinder-volume attaches it on an OCP node); an instance booted from it, reachable |
+| `storage` | no | volume in-use; with iSCSI `multipath -ll` on the compute shows PURE with ≥ 2 active paths and iSCSI sessions on both fabrics; with `rhoso.cinder.transport: nvme-tcp` ≥ 2 live Pure NVMe controllers (sysfs) on both fabrics (the `flasharray.nvme_portals` addresses); guest writes/reads a marker on `/dev/vdb`; a volume created from the image (cinder-volume attaches it on an OCP node); an instance booted from it, reachable |
 | `migration` | no | live migration (`--os-compute-api-version 2.30 --host`) of the instance with the volume; reachable afterwards, marker intact |
 
 `base` and `smoke` are prerequisites: narrow a run with `--skip-tags`, not `--tags`. A task error inside the phases

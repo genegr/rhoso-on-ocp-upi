@@ -72,6 +72,7 @@ image tag (matching the RHOSO release, S1), the images and the toolbox.
 | internalapi | API endpoints, RabbitMQ, OVN DBs | own vNIC | VLAN on `br-ex` | yes / yes | 1500 |
 | tenant | Geneve overlay | own vNIC | VLAN on `br-ex` | yes / yes | 9000 |
 | storage, storage2 | iSCSI fabrics A and B | own vNICs (OCP repo) | one dedicated NIC each | storage only / storage only | 9000 |
+| storagenvme, storagenvme2 | NVMe/TCP fabrics A and B: own subnets on the same VLANs | second address on the storage vNICs (OCP repo) | second address on the storage NICs | yes / yes | 9000 |
 | external | floating IPs, router gateways | vNIC, not mapped | VLAN on `br-ex` (physnet `datacentre`) | — | 1500 |
 
 - **ctlplane on its own VLAN**, not the OpenShift machine network (N4). The data plane's documented examples use a
@@ -83,6 +84,11 @@ image tag (matching the RHOSO release, S1), the images and the toolbox.
   deployment.
 - **The second iSCSI fabric** (N8) is a custom network `storage2`. It's in NetConfig, for the computes' fixed IPs,
   but has no NAD and no MetalLB pool. Cinder learns both fabrics through `pure_iscsi_cidr_list`.
+- **NVMe/TCP fabrics** `storagenvme`, `storagenvme2` (`san: nvme-tcp`): their own subnets on the iSCSI VLANs, so no
+  switch or vSphere change, reaching the array ports moved to NVMe/TCP. Each storage NIC carries its fabric's
+  networks as several addresses (`edpm_nic`). Both have a NAD: cinder-volume and Glance join them with transport
+  nvme-tcp, because the pod makes the NVMe/TCP connection itself, where iSCSI logins go through the host's iscsid.
+  `pure_nvme_cidr_list` = these subnets.
 - **Objects** (`rhoso_networks`): one NNCP per master for ctlplane, internalapi and tenant. It's applied only when
   the spec differs, because NMState stamps every update. Also a macvlan NAD with whereabouts per network, MetalLB L2
   pools and advertisements pinned to that network's interface, and the `NetConfig`.
@@ -156,23 +162,47 @@ image tag (matching the RHOSO release, S1), the images and the toolbox.
 - **Cinder.** One back end `pure`, which is also the default volume type. `cinder-volume` runs on the masters with
   the storage NAD, `use_multipath_for_image_xfer`, and the array token in `cinder-volume-pure-secret` (S2). The
   transport is `rhoso.cinder.transport`: `iscsi` (`PureISCSIDriver`, `pure_iscsi_cidr_list`) or `nvme-tcp`
-  (`PureNVMEDriver`, `pure_nvme_transport = tcp`, `pure_nvme_cidr_list`). Both use the same fabrics and NICs.
+  (`PureNVMEDriver`, `pure_nvme_transport = tcp`, `pure_nvme_cidr_list`). Both use the same fabrics and host NICs;
+  on the array they reach different ports (one service per port).
 - **The array user** is dedicated to Cinder: `rhoso.cinder.flasharray.user`, in the built-in `storage_admin` policy,
   created by `rhoso_flasharray`. Its API token is shown by the array only at creation, so it's stored in
   `.state/<env>/` and checked by logging in. The admin token stays in the vault.
 - **Both fabrics** on every compute and every master, with multipath on both sides (N7, S3). `verify.yml` checks the
   paths: dm-multipath and iSCSI sessions, or the native NVMe multipath controllers.
-- **NVMe/TCP** (S5). Nothing changes in the node set, the networks, Glance or Nova; around Cinder:
-  - the array's storage interfaces carry `nvme-tcp` next to `iscsi` (`flasharray.storage_services`, applied by
-    `rhoso.yml --tags flasharray`), because PX-CSI and other hosts stay on iSCSI;
+- **NVMe/TCP** (S5). Nova and the OpenStackVersion don't change; around Cinder:
+  - Purity//FA allows one service per interface ("Cannot configure multiple services on a single interface"), so
+    the move takes two stages. During the migration the ports are split: `flasharray.iscsi_portals` keep `iscsi`
+    for whatever still uses it (PX-CSI until it moves, vSphere hosts, hand-made logins), and `flasharray.nvme_portals`
+    get `nvme-tcp` and an address on the NVMe subnets, at least one port per controller and per fabric on each side
+    (`rhoso.yml --tags flasharray`). Once nothing uses iSCSI (below), the remaining ports move too and
+    `iscsi_portals` is left with empty lists: every port carries NVMe/TCP, and new attaches get a path through each
+    of them. Moving a port drops the iSCSI paths through it on every host, so it's done with the instances shelved,
+    one port at a time;
+  - NVMe/TCP has its own subnets (`storagenvme`, `storagenvme2`, section 5): second addresses on the computes'
+    storage NICs (node set) and the masters' storage vNICs (OCP repo storage networks), NADs for cinder-volume and
+    Glance;
   - the masters get `nvme_tcp` and a unique NVMe host NQN each (OCP repo `storage.nvme_host`): RHCOS ships one NQN
-    for every node, and the array tells hosts apart by it;
+    for every node, and the array tells hosts apart by it. PX-CSI owns each master's array host
+    (`<node>-<uid>`, StorageNodeInitiator `purityHostName`) and moves it to the NQN itself; an NVMe host holds only
+    NQNs, so nothing pre-made may hold that NQN. Cinder finds PX-CSI's host by NQN when it attaches on a master;
   - the computes get `nvme-tcp` at boot and Everpure's `iopolicy=queue-depth` udev rule (`pure-storage-udev`). EDPM
     already loads `nvme-fabrics`, installs nvme-cli, mounts `/etc/nvme` into `nova_compute`; the NQN comes from the
     DMI UUID; native NVMe multipath is on.
-  - The driver creates its own array hosts by NQN (`<host>-<system uuid>-cinder`), apart from the iSCSI ones.
+  - For the computes the driver creates its own array hosts by NQN (`<host>-<system uuid>-cinder`), apart from the
+    iSCSI ones. Cinder and PX-CSI both delete such a host when its last connection goes, so an idle compute or
+    master has no NVMe host on the array; it comes back at the next attach. os-brick leaves the NVMe controllers
+    connected without namespaces after a detach (harmless).
   - Existing attachments keep the transport they were made with. Switching: shelve every instance (offloaded: the
     old driver disconnects the volumes), switch, then unshelve each compute's instances on it (`instances.yml`).
+  - PX-CSI follows node by node (PX-CSI 26.3 per-node SAN type: drain, `StorageCluster.spec.nodes[]`, node plugin
+    restart; OCP repo `playbooks/px_protocol.yml`). The drain detaches the node's volumes, so the NVMe path of a
+    moved node is untested until something attaches there: a pinned test PVC before draining the next one.
+  - Releasing iSCSI before the last ports move: every iSCSI user must be gone first, or its sessions go dead.
+    Dead sessions are not harmless: on a master they make PX-CSI's NodeUnstage fail ("no such device"), volumes
+    stay attached and the drain deadlocks on PodDisruptionBudgets. So: volumes connected outside OpenStack are
+    disconnected on the array, every session is logged out and the target's node records are deleted (computes and
+    masters), vSphere hosts drop their datastores and targets. The empty iSCSI hosts can then be deleted (out of
+    their host group first). The masters' iscsid stays enabled until the OCP repo's cluster-wide transport changes.
 - **iSCSI belongs to OpenStack** on the computes. A record left by a hand-made login with the host's newer
   `iscsiadm` makes `nova_compute`'s `iscsiadm` fail on that target, and with it every attach and every live
   migration with a volume. `verify.yml` checks for such records.
@@ -255,7 +285,8 @@ image tag (matching the RHOSO release, S1), the images and the toolbox.
 | 2026-11-14 | Image signature verification not enforced in Nova | enforced | No signing workflow in the lab; Tempest is told so |
 | 2026-11-14 | Standard admin and tenant passwords from the vault | generated passwords | Lab convenience; the admin password goes through the Keystone API |
 | 2026-11-14 | Control plane on the compact cluster's VMs | bare-metal OCP nodes | Proof of concept of FlashArray performance; control plane under load out of scope (V3). If that changes: 3 compact nodes on bare metal |
-| 2026-12-17 | Cinder on NVMe/TCP (`PureNVMEDriver`), same ports as iSCSI | iSCSI | The PoC measures the FlashArray; PX-CSI stays on iSCSI, so the ports carry both. Instances shelved, then unshelved compute by compute (one compute tested first) |
+| 2026-12-17 | Cinder, then PX-CSI, on NVMe/TCP; half of the array's storage ports moved to `nvme-tcp` on their own subnets (same VLANs) | iSCSI; both services on every port (Purity refuses it); NVMe on the iSCSI subnets | The PoC measures the FlashArray; separate subnets keep each protocol on its own portals. Instances shelved, one compute tested first, then a sample per compute |
+| 2026-12-17 | All of the array's storage ports on `nvme-tcp` (`iscsi_portals` empty) once Cinder and PX-CSI had moved; iSCSI sessions, records and hosts removed | keep half the ports on iSCSI | Nothing used iSCSI any more; with every port on NVMe/TCP each attach has twice the paths (8 instead of 4) |
 
 ## 11. Open items and limits
 

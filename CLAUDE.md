@@ -57,8 +57,12 @@ nodes. Ansible drives every step from that repo's pinned toolbox container on th
 - **Cinder's transport (`rhoso.cinder.transport` iscsi | nvme-tcp) never switches under attached volumes**: Nova
   keeps each attachment's connection details, and a detach through the other driver leaves the array connection
   behind. Shelve every instance first (`instances.yml`), switch, unshelve compute by compute; the steps are in the
-  rhoso-deploy skill. NVMe/TCP also needs the array's storage interfaces with `nvme-tcp` and the OCP repo's
-  `storage.nvme_host` (unique NQNs on the masters).
+  rhoso-deploy skill. NVMe/TCP also needs array ports with `nvme-tcp` (`flasharray.nvme_portals`: Purity allows one
+  service per port, so they are taken from iSCSI, all of them once nothing uses iSCSI: `iscsi_portals` empty) and
+  the OCP repo's `storage.nvme_host` (unique NQNs on the masters).
+- **No dead iSCSI sessions before moving an iSCSI port**: log out every session through it and delete the target's
+  records first (computes and masters). On a master a dead session fails PX-CSI's NodeUnstage, its volumes stay
+  attached and the drain deadlocks on PodDisruptionBudgets (found 2026-12-17).
 - Computes with different CPUs: Nova's default `host-model` breaks live migration between them ("guest CPU doesn't
   match specification: missing features"). `rhoso.dataplane.cpu_groups` = one node set per CPU group, each with its
   own Nova service and `cpu_models` (pick with `virsh hypervisor-cpu-compare` inside `nova_compute`).

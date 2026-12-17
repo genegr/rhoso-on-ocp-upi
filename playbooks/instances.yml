@@ -5,11 +5,13 @@
 # connects them again through the current one, on the host given (compute API 2.91).
 #   shelve    the list of instances (id, name, host, status, boot from volume, volumes) is merged into
 #             .state/<env>/instances/inventory.json (unshelve reads it; an instance already shelved keeps its entry).
-#             Instances with a volume (or booted from one) are shelved with --offload, the others stopped, in batches
+#             Instances with a volume (or booted from one) are shelved (Nova offloads them), the others stopped, in batches
 #             of instances_batch. Then a report: connections each array host still has, iSCSI sessions and NVMe
 #             subsystems on every compute.
-#   unshelve  -e instances_host=<compute short name>: its listed instances come back there (unshelve --host) or are
-#             started; those that were SHUTOFF before the shelve are stopped again.
+#             -e instances_host=<compute>[,...]: only the instances on those computes.
+#   unshelve  -e instances_host=<compute short name>[,...] or all: the listed instances come back there
+#             (unshelve --host) or are started; those that were SHUTOFF before the shelve are stopped again.
+#             -e instances_per_host=1: one per compute (a test sample after a storage change; the rest stay shelved).
 #   status    report only.
 # No dry run: every OpenStack call goes through k8s_exec, which ignores --check.
 #   ansible-playbook playbooks/instances.yml -e env=<name> -e instances_action=shelve|status

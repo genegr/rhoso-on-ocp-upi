@@ -6,7 +6,8 @@
       - instances_action in ['shelve', 'unshelve', 'status']
       - instances_action != 'unshelve' or instances_host is defined
     fail_msg: >-
-      instances.yml has no dry run; -e instances_action=shelve|unshelve|status (unshelve needs -e instances_host=<compute>)
+      instances.yml has no dry run; -e instances_action=shelve|unshelve|status (unshelve needs
+      -e instances_host=<compute>[,<compute>...]|all, optionally -e instances_per_host=<n>)
     quiet: true
 
 - name: State directory
@@ -50,9 +51,19 @@
   ansible.builtin.include_tasks: shelve.yml
   when: instances_action == 'shelve'
 
-- name: Unshelve
+- name: Unshelve (instances_host = one compute, a comma-separated list, or all)
   ansible.builtin.include_tasks: unshelve.yml
+  loop: >-
+    {{ (ri_inv.values() | map(attribute='host') | map('regex_replace', '\..*$', '') | unique | sort | list)
+       if instances_host == 'all' else instances_host.split(',') }}
+  loop_control:
+    loop_var: ri_host
   when: instances_action == 'unshelve'
+
+# The report counts instances from ri_live: refresh it after a change, or it shows the state from before.
+- name: Instances and volumes after the change
+  ansible.builtin.include_tasks: live.yml
+  when: instances_action != 'status'
 
 - name: Report
   ansible.builtin.include_tasks: report.yml
